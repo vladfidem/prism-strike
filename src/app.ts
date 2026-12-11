@@ -133,9 +133,10 @@ export class PrismStrikeApp {
       onLanCreate: () => void this.createLanRoom(),
       onLanJoin: (code) => void this.joinLanRoom(code),
       onJoinCodeInput: (value) => {
+        const hadError = this.lanError !== null;
         this.joinCodeDraft = value;
         this.lanError = null;
-        this.renderHud();
+        if (hadError) this.renderHud();
       },
       onCopyInvite: () => void this.copyInviteLink(),
       onSelectBlueprint: (type) => {

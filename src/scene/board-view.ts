@@ -67,8 +67,8 @@ const COLOR_VOID_RING = 0x4b7ea6;
 const COLOR_CLEARED_MARK = 0x3b4d70;
 
 function createBeveledTileGeometry(): THREE.ExtrudeGeometry {
-  const half = 0.42;
-  const r = 0.065;
+  const half = 0.4;
+  const r = 0.062;
   const shape = new THREE.Shape();
   shape.moveTo(-half + r, -half);
   shape.lineTo(half - r, -half);
@@ -258,21 +258,34 @@ export class BoardView {
     this.accent = new THREE.Color(this.accentHex);
 
     const gridSpan = BOARD_SIZE * TILE_STEP;
-    const frameSpan = gridSpan + 1.08;
+    const frameSpan = gridSpan + 1.54;
 
     // Floating obsidian anodized chassis slab
-    const baseGeo = new THREE.BoxGeometry(frameSpan, 0.44, frameSpan);
+    const baseGeo = new THREE.BoxGeometry(frameSpan, 0.46, frameSpan);
     const baseMat = new THREE.MeshStandardMaterial({
-      color: side === 'self' ? 0x091122 : 0x140c1f,
-      metalness: 0.84,
+      color: side === 'self' ? 0x091225 : 0x180e26,
+      metalness: 0.82,
       roughness: 0.34,
     });
     const base = new THREE.Mesh(baseGeo, baseMat);
-    base.position.y = -0.37;
+    base.position.y = -0.36;
     this.group.add(base);
 
+    // Subtle luminous recessed seam backdrop under tile gaps
+    const grooveMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(gridSpan + 0.08, gridSpan + 0.08),
+      new THREE.MeshBasicMaterial({
+        color: side === 'self' ? 0x13425c : 0x56163c,
+        transparent: true,
+        opacity: 0.55,
+      }),
+    );
+    grooveMesh.rotation.x = -Math.PI / 2;
+    grooveMesh.position.y = -0.115;
+    this.group.add(grooveMesh);
+
     // Subtle recessed lower hover ring plate
-    const underGeo = new THREE.BoxGeometry(frameSpan - 0.85, 0.14, frameSpan - 0.85);
+    const underGeo = new THREE.BoxGeometry(frameSpan - 0.9, 0.14, frameSpan - 0.9);
     const underMat = new THREE.MeshStandardMaterial({
       color: 0x050812,
       metalness: 0.6,
@@ -283,7 +296,7 @@ export class BoardView {
     this.group.add(under);
 
     // Crisp luminous perimeter neon rim
-    const rimEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(frameSpan + 0.04, 0.06, frameSpan + 0.04));
+    const rimEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(frameSpan + 0.04, 0.08, frameSpan + 0.04));
     this.rimMat = new THREE.MeshBasicMaterial({
       color: this.accentHex,
       transparent: true,
@@ -293,43 +306,43 @@ export class BoardView {
       rimEdges,
       new THREE.LineBasicMaterial({ color: this.accentHex, transparent: true, opacity: 0.82 }),
     );
-    rim.position.y = -0.14;
+    rim.position.y = -0.11;
     this.group.add(rim);
 
     // Glowing corner edge accents on deck top
     const frameCorners = createCornerBracketReticle(frameSpan + 0.24, this.accentHex);
     frameCorners.scale.set(1, 1, 1);
-    frameCorners.position.y = -0.11;
+    frameCorners.position.y = -0.09;
     this.group.add(frameCorners);
 
-    // Coordinate rulers (A-J across top, 1-10 down left edge)
-    const rulerCss = side === 'self' ? 'rgba(130, 238, 255, 0.68)' : 'rgba(255, 132, 194, 0.68)';
+    // Coordinate rulers elevated slightly on frame lip so row 0 beveled tiles never clip A-J
+    const rulerCss = side === 'self' ? 'rgba(148, 244, 255, 0.9)' : 'rgba(255, 160, 210, 0.9)';
     const colTex = createRulerTexture(LETTERS, true, rulerCss);
     const rowTex = createRulerTexture(NUMBERS, false, rulerCss);
     this.disposedTextures.push(colTex, rowTex);
 
     const colStrip = new THREE.Mesh(
-      new THREE.PlaneGeometry(gridSpan, 0.5),
+      new THREE.PlaneGeometry(gridSpan, 0.56),
       new THREE.MeshBasicMaterial({ map: colTex, transparent: true, depthWrite: false }),
     );
     colStrip.rotation.x = -Math.PI / 2;
-    colStrip.position.set(0, -0.125, -gridSpan / 2 - 0.29);
+    colStrip.position.set(0, 0.09, -gridSpan / 2 - 0.44);
     this.group.add(colStrip);
 
     const rowStrip = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.46, gridSpan),
+      new THREE.PlaneGeometry(0.52, gridSpan),
       new THREE.MeshBasicMaterial({ map: rowTex, transparent: true, depthWrite: false }),
     );
     rowStrip.rotation.x = -Math.PI / 2;
-    rowStrip.position.set(-gridSpan / 2 - 0.29, -0.125, 0);
+    rowStrip.position.set(-gridSpan / 2 - 0.44, 0.09, 0);
     this.group.add(rowStrip);
 
     // Front deck caption strip
-    const captionTex = createCaptionTexture(caption, side === 'self' ? 'rgba(94, 244, 255, 0.85)' : 'rgba(255, 92, 168, 0.85)');
+    const captionTex = createCaptionTexture(caption, side === 'self' ? 'rgba(116, 246, 255, 0.92)' : 'rgba(255, 118, 188, 0.92)');
     this.captionMat = new THREE.MeshBasicMaterial({ map: captionTex, transparent: true, depthWrite: false });
     const captionMesh = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 0.68), this.captionMat);
     captionMesh.rotation.x = -Math.PI / 2;
-    captionMesh.position.set(0, -0.12, gridSpan / 2 + 0.9);
+    captionMesh.position.set(0, 0.02, gridSpan / 2 + 1.12);
     this.group.add(captionMesh);
 
     // Shared geometries for tiles & socket markers
@@ -350,16 +363,16 @@ export class BoardView {
       for (let col = 0; col < BOARD_SIZE; col += 1) {
         const checker = (row + col) % 2 === 0;
         const baseColor = new THREE.Color(
-          side === 'self' ? (checker ? 0x0f1a33 : 0x0c152a) : checker ? 0x1a112b : 0x140d23,
+          side === 'self' ? (checker ? 0x11203d : 0x0d1932) : checker ? 0x26173d : 0x1e1231,
         );
-        const baseEmissive = new THREE.Color(side === 'self' ? 0x072638 : 0x2b0920);
+        const baseEmissive = new THREE.Color(side === 'self' ? 0x072436 : 0x3b0f2c);
 
         const mat = new THREE.MeshStandardMaterial({
           color: baseColor.clone(),
-          metalness: 0.72,
-          roughness: 0.24,
+          metalness: 0.68,
+          roughness: 0.28,
           emissive: baseEmissive.clone(),
-          emissiveIntensity: 0.55,
+          emissiveIntensity: 0.62,
         });
         const mesh = new THREE.Mesh(this.tileGeo, mat);
         const pos = tileLocalPosition(row, col);
@@ -929,10 +942,10 @@ export class BoardView {
         }
 
         // Emissive breathing + highlight + wave reflection flash
-        const waveGlow = (wave * 0.5 + 0.5) * 0.22 + this.activeTurnBoost * 0.14;
+        const waveGlow = (wave * 0.5 + 0.5) * 0.24 + this.activeTurnBoost * 0.16;
         cell.mat.color.copy(cell.baseColor);
         cell.mat.emissive.copy(cell.baseEmissive);
-        let emissiveIntensity = 0.48 + waveGlow;
+        let emissiveIntensity = 0.58 + waveGlow;
 
         if (cell.mark === 'miss') {
           cell.mat.color.multiplyScalar(0.55);

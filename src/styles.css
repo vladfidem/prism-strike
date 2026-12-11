@@ -626,10 +626,11 @@ input:focus-visible {
 
 .error-banner {
   padding: 9px 12px;
-  border: 1px solid #ff476c;
-  background: rgba(255, 45, 92, 0.16);
-  color: #ffc2cf;
+  border: 1px solid #ff4f76;
+  background: rgba(176, 20, 56, 0.36);
+  color: #ffe4ea;
   font-size: 13px;
+  font-weight: 600;
   line-height: 1.35;
 }
 

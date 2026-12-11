@@ -74,7 +74,7 @@ export function createPostFxRig(
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
 
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.7, 0.42, 0.35);
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.44, 0.34, 0.62);
   composer.addPass(bloomPass);
 
   const chromaticPass = new ShaderPass(ChromaticVignetteShader);

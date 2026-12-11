@@ -105,21 +105,21 @@ export class ArenaScene {
     keyLight.position.set(4, 26, 16);
     this.scene.add(keyLight);
 
-    const cyanRim = new THREE.PointLight(0x2ef2ff, 34, 34, 1.35);
-    cyanRim.position.set(-10.5, 6.2, 6.8);
+    const cyanRim = new THREE.PointLight(0x2ef2ff, 22, 34, 1.35);
+    cyanRim.position.set(-10.2, 6.8, 7.2);
     this.scene.add(cyanRim);
 
-    const magentaRim = new THREE.PointLight(0xff2d8d, 34, 34, 1.35);
-    magentaRim.position.set(10.5, 6.2, -6.4);
+    const magentaRim = new THREE.PointLight(0xff2d8d, 30, 38, 1.25);
+    magentaRim.position.set(9.8, 7.2, 5.4);
     this.scene.add(magentaRim);
 
     // Subtle deep atmospheric horizon grid sitting far beneath the floating matrices
-    this.ambientGrid = new THREE.GridHelper(92, 46, 0x1c345a, 0x0e1930);
+    this.ambientGrid = new THREE.GridHelper(96, 48, 0x214474, 0x122442);
     this.ambientGrid.position.y = -2.85;
     const gridMats = Array.isArray(this.ambientGrid.material) ? this.ambientGrid.material : [this.ambientGrid.material];
     for (const m of gridMats) {
       m.transparent = true;
-      m.opacity = 0.42;
+      m.opacity = 0.56;
     }
     this.scene.add(this.ambientGrid);
 
@@ -197,8 +197,8 @@ export class ArenaScene {
 
   private layoutBoards(instant = false): void {
     const portrait = this.isPortrait();
-    const selfTarget = portrait ? new THREE.Vector3(0, 0, 6.7) : new THREE.Vector3(-6.75, 0, 0.55);
-    const enemyTarget = portrait ? new THREE.Vector3(0, 0, -6.7) : new THREE.Vector3(6.75, 0, -0.55);
+    const selfTarget = portrait ? new THREE.Vector3(0, 0, 7.1) : new THREE.Vector3(-7.05, 0, 0.5);
+    const enemyTarget = portrait ? new THREE.Vector3(0, 0, -7.1) : new THREE.Vector3(7.05, 0, -0.5);
     if (instant) {
       this.selfBoard.group.position.copy(selfTarget);
       this.enemyBoard.group.position.copy(enemyTarget);
@@ -211,8 +211,8 @@ export class ArenaScene {
   private computeDesiredCamera(): { pos: THREE.Vector3; look: THREE.Vector3 } {
     const aspect = Math.max(0.45, this.width / this.height);
     const portrait = this.isPortrait();
-    const selfCenter = portrait ? new THREE.Vector3(0, 0, 6.7) : new THREE.Vector3(-6.75, 0, 0.55);
-    const enemyCenter = portrait ? new THREE.Vector3(0, 0, -6.7) : new THREE.Vector3(6.75, 0, -0.55);
+    const selfCenter = portrait ? new THREE.Vector3(0, 0, 7.1) : new THREE.Vector3(-7.05, 0, 0.5);
+    const enemyCenter = portrait ? new THREE.Vector3(0, 0, -7.1) : new THREE.Vector3(7.05, 0, -0.5);
 
     // Helper computing distance for a desired bounding width/depth at ~42.5 deg camera pitch
     const fitSpan = (worldW: number, worldD: number, look: THREE.Vector3, extraLift = 0) => {
@@ -231,28 +231,28 @@ export class ArenaScene {
     };
 
     if (this.focusMode === 'placement') {
-      const look = selfCenter.clone().add(new THREE.Vector3(0, 0, portrait ? 1.2 : 0.75));
-      return fitSpan(14.8, 12.6, look, -0.2);
+      const look = selfCenter.clone().add(new THREE.Vector3(0, 0, portrait ? 1.35 : 0.9));
+      return fitSpan(15.6, 13.4, look, -0.1);
     }
 
     if (this.focusMode === 'quick-battle') {
-      const look = enemyCenter.clone().add(new THREE.Vector3(0, 0, 0.3));
-      return fitSpan(14.4, 12.2, look, 0);
+      const look = enemyCenter.clone().add(new THREE.Vector3(0, 0, 0.45));
+      return fitSpan(15.2, 12.8, look, 0);
     }
 
     if (this.focusMode === 'lobby') {
       if (portrait) {
-        return fitSpan(15.2, 22.8, new THREE.Vector3(0, 0, 2.2), 0.6);
+        return fitSpan(15.8, 22.0, new THREE.Vector3(0, 0, -0.8), 0.5);
       }
-      const look = new THREE.Vector3(-4.1, -0.2, 0.35);
-      return fitSpan(30.5, 16.0, look, -1.0);
+      const look = new THREE.Vector3(-4.95, -0.15, 0.35);
+      return fitSpan(33.2, 16.4, look, -0.8);
     }
 
-    // Standard side-by-side (desktop) or stacked (portrait) battle / victory
+    // Standard side-by-side (desktop) or stacked (portrait / square) battle & victory
     if (portrait) {
-      return fitSpan(14.0, 21.8, new THREE.Vector3(0, 0, 0.2), 0.4);
+      return fitSpan(15.4, 26.2, new THREE.Vector3(0, 0, 0.75), 0.5);
     }
-    return fitSpan(27.8, 14.2, new THREE.Vector3(0, 0, 0.35), 0);
+    return fitSpan(31.2, 15.2, new THREE.Vector3(-0.15, 0, 0.35), 0);
   }
 
   setFocusMode(mode: CameraFocusMode): void {

@@ -548,6 +548,8 @@ export class HudView {
     if (target instanceof HTMLInputElement && target.id === 'lan-code-input') {
       const cleaned = target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
       if (target.value !== cleaned) target.value = cleaned;
+      const submitBtn = target.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = cleaned.length < 4;
       this.actions.onJoinCodeInput(cleaned);
     }
   };

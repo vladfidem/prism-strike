@@ -1,0 +1,105 @@
+import http from 'node:http';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { createLanHub } from '../server/room-hub.mjs';
+import { generateRandomFleet } from '../src/game/engine.mjs';
+
+function openClient(port: number): Promise<{ ws: WebSocket; nextMessage: (predicate?: (m: Record<string, unknown>) => boolean) => Promise<Record<string, unknown>> }> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const queue: Array<Record<string, unknown>> = [];
+    const waiters: Array<{ fn: (m: Record<string, unknown>) => boolean; resolve: (m: Record<string, unknown>) => void }> = [];
+
+    ws.on('message', (raw) => {
+      const msg = JSON.parse(String(raw)) as Record<string, unknown>;
+      const idx = waiters.findIndex((w) => w.fn(msg));
+      if (idx >= 0) {
+        const [waiter] = waiters.splice(idx, 1);
+        waiter!.resolve(msg);
+      } else {
+        queue.push(msg);
+      }
+    });
+
+    ws.on('open', () => {
+      resolve({
+        ws,
+        nextMessage: (predicate = () => true) => {
+          const found = queue.findIndex(predicate);
+          if (found >= 0) {
+            return Promise.resolve(queue.splice(found, 1)[0]!);
+          }
+          return new Promise((res) => {
+            waiters.push({ fn: predicate, resolve: res });
+          });
+        },
+      });
+    });
+    ws.on('error', reject);
+  });
+}
+
+describe('LAN WebSocket room hub', () => {
+  let server: http.Server | null = null;
+  let hub: ReturnType<typeof createLanHub> | null = null;
+  const openSockets: WebSocket[] = [];
+
+  afterEach(async () => {
+    for (const s of openSockets.splice(0)) {
+      s.terminate();
+    }
+    if (hub) await hub.close();
+    if (server) {
+      await new Promise<void>((res) => server!.close(() => res()));
+    }
+    hub = null;
+    server = null;
+  });
+
+  it('creates a 4-letter room, sanitizes opponent fleets, relays ghost reticle, and resolves shots', async () => {
+    hub = createLanHub();
+    server = http.createServer((req, res) => {
+      void hub!.handleApiRequest(req, res, 0);
+    });
+    hub.attach(server);
+    await new Promise<void>((res) => server!.listen(0, '127.0.0.1', () => res()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP port');
+    const port = address.port;
+
+    const host = await openClient(port);
+    const guest = await openClient(port);
+    openSockets.push(host.ws, guest.ws);
+
+    host.ws.send(JSON.stringify({ type: 'create', overdriveEnabled: true }));
+    const created = await host.nextMessage((m) => m.type === 'room_created');
+    expect(created.code).toMatch(/^[A-Z]{4}$/);
+
+    guest.ws.send(JSON.stringify({ type: 'join', code: created.code }));
+    const joined = await guest.nextMessage((m) => m.type === 'room_joined');
+    expect(joined.playerIndex).toBe(1);
+
+    host.ws.send(JSON.stringify({ type: 'submit_fleet', resonators: generateRandomFleet() }));
+    guest.ws.send(JSON.stringify({ type: 'submit_fleet', resonators: generateRandomFleet() }));
+
+    const hostBattle = await host.nextMessage(
+      (m) => m.type === 'state' && (m.state as { phase: string }).phase === 'battle',
+    );
+    const enemyView = (hostBattle.state as { enemy: { resonators: unknown[] } }).enemy;
+    expect(enemyView.resonators).toHaveLength(0);
+
+    // Ghost cursor relayed from active player (host) to guest
+    host.ws.send(JSON.stringify({ type: 'hover', coord: { row: 3, col: 7 } }));
+    const ghost = await guest.nextMessage((m) => m.type === 'ghost_cursor');
+    expect(ghost.coord).toEqual({ row: 3, col: 7 });
+
+    // Host shoots and both peers receive action_resolved
+    host.ws.send(JSON.stringify({ type: 'action', action: { kind: 'fire', row: 0, col: 0 } }));
+    const [hostRes, guestRes] = await Promise.all([
+      host.nextMessage((m) => m.type === 'action_resolved'),
+      guest.nextMessage((m) => m.type === 'action_resolved'),
+    ]);
+    expect((hostRes.result as { ok: boolean }).ok).toBe(true);
+    expect((guestRes.result as { ok: boolean }).ok).toBe(true);
+  });
+});

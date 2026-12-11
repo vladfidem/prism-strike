@@ -1,0 +1,11 @@
+import type http from 'node:http';
+import type net from 'node:net';
+
+export interface LanHub {
+  attach: (httpServer: http.Server | { on: http.Server['on'] }) => void;
+  handleUpgrade: (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => boolean;
+  handleApiRequest: (req: http.IncomingMessage, res: http.ServerResponse, fallbackPort: number) => Promise<boolean>;
+  close: () => Promise<void>;
+}
+
+export function createLanHub(): LanHub;

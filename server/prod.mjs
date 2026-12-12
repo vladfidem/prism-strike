@@ -2,12 +2,13 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getLocalLanIp } from './network.mjs';
+import { getLocalLanIp, normalizePublicUrl } from './network.mjs';
 import { createLanHub } from './room-hub.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
 const PORT = Number(process.env.PORT || 3000);
+const PUBLIC_URL = normalizePublicUrl(process.env.PUBLIC_URL || '');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -63,6 +64,9 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`  Local:   http://localhost:${PORT}`);
   if (lanIp) {
     console.log(`  Wi-Fi:   http://${lanIp}:${PORT}`);
+  }
+  if (PUBLIC_URL) {
+    console.log(`  Public:  ${PUBLIC_URL}`);
   }
   console.log('');
 });

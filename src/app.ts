@@ -31,6 +31,7 @@ import { ArenaScene } from './scene/arena-scene';
 import type { BoardSide, TargetTool } from './scene/board-view';
 import type { PopupTone } from './scene/vfx';
 import { HudView, type ScreenKind } from './ui/hud';
+import { copyTextToClipboard } from './utils/clipboard';
 
 interface DraggingPiece {
   id: string;
@@ -328,16 +329,14 @@ export class PrismStrikeApp {
 
   private async copyInviteLink(): Promise<void> {
     const url = this.lanInvite?.roomUrl ?? `${window.location.origin}/?room=${this.roomCode}`;
-    try {
-      await navigator.clipboard.writeText(url);
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
       this.copiedLink = true;
       this.renderHud();
       window.setTimeout(() => {
         this.copiedLink = false;
         this.renderHud();
       }, 1800);
-    } catch {
-      // Clipboard blocked on non-HTTPS LAN IP — URL remains selectable in UI
     }
   }
 

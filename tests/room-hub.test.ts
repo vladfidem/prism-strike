@@ -102,4 +102,53 @@ describe('LAN WebSocket room hub', () => {
     expect((hostRes.result as { ok: boolean }).ok).toBe(true);
     expect((guestRes.result as { ok: boolean }).ok).toBe(true);
   });
+
+  it('answers application ping/pong and supports grace-period session resume after disconnect', async () => {
+    hub = createLanHub({ heartbeatMs: 0, reconnectGraceMs: 2500 });
+    server = http.createServer((req, res) => {
+      void hub!.handleApiRequest(req, res, 0);
+    });
+    hub.attach(server);
+    await new Promise<void>((res) => server!.listen(0, '127.0.0.1', () => res()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP port');
+    const port = address.port;
+
+    const host = await openClient(port);
+    const guest = await openClient(port);
+    openSockets.push(host.ws, guest.ws);
+
+    // Ping / pong heartbeat
+    host.ws.send(JSON.stringify({ type: 'ping', ts: 12345 }));
+    const pong = await host.nextMessage((m) => m.type === 'pong');
+    expect(pong.ts).toBe(12345);
+
+    host.ws.send(JSON.stringify({ type: 'create', overdriveEnabled: false }));
+    const created = await host.nextMessage((m) => m.type === 'room_created');
+    const code = String(created.code);
+
+    guest.ws.send(JSON.stringify({ type: 'join', code }));
+    const joined = await guest.nextMessage((m) => m.type === 'room_joined');
+    const guestToken = String(joined.sessionToken);
+    expect(guestToken.length).toBeGreaterThan(8);
+
+    // Guest drops abruptly without sending 'leave'
+    guest.ws.terminate();
+    const reconnectingNotice = await host.nextMessage((m) => m.type === 'peer_reconnecting');
+    expect(reconnectingNotice.code).toBe(code);
+
+    // Guest reconnects using sessionToken within grace window
+    const guest2 = await openClient(port);
+    openSockets.push(guest2.ws);
+    guest2.ws.send(JSON.stringify({ type: 'resume', code, sessionToken: guestToken }));
+
+    const [resumed, peerBack, restoredState] = await Promise.all([
+      guest2.nextMessage((m) => m.type === 'room_resumed'),
+      host.nextMessage((m) => m.type === 'peer_reconnected'),
+      guest2.nextMessage((m) => m.type === 'state'),
+    ]);
+    expect(resumed.playerIndex).toBe(1);
+    expect(peerBack.code).toBe(code);
+    expect((restoredState.state as { viewerIndex: number }).viewerIndex).toBe(1);
+  });
 });

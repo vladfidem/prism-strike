@@ -1,6 +1,12 @@
 import type http from 'node:http';
 import type net from 'node:net';
 
+export interface LanHubOptions {
+  heartbeatMs?: number;
+  reconnectGraceMs?: number;
+  getPublicUrl?: () => string;
+}
+
 export interface LanHub {
   attach: (httpServer: http.Server | { on: http.Server['on'] }) => void;
   handleUpgrade: (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => boolean;
@@ -8,4 +14,4 @@ export interface LanHub {
   close: () => Promise<void>;
 }
 
-export function createLanHub(): LanHub;
+export function createLanHub(options?: LanHubOptions): LanHub;

@@ -242,7 +242,7 @@ export class BoardView {
       trackMat(new THREE.MeshBasicMaterial({ map: colTex, transparent: true, depthWrite: false })),
     );
     colStrip.rotation.x = -Math.PI / 2;
-    colStrip.position.set(0, 0.09, -gridSpan / 2 - 0.44);
+    colStrip.position.set(0, 0.135, -gridSpan / 2 - 0.5);
     this.group.add(colStrip);
 
     const rowStrip = new THREE.Mesh(
@@ -250,7 +250,7 @@ export class BoardView {
       trackMat(new THREE.MeshBasicMaterial({ map: rowTex, transparent: true, depthWrite: false })),
     );
     rowStrip.rotation.x = -Math.PI / 2;
-    rowStrip.position.set(-gridSpan / 2 - 0.44, 0.09, 0);
+    rowStrip.position.set(-gridSpan / 2 - 0.48, 0.135, 0);
     this.group.add(rowStrip);
 
     // Front deck caption strip

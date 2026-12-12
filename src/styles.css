@@ -1062,16 +1062,52 @@ input:focus-visible {
 
   .top-bar {
     grid-template-columns: 1fr 1fr;
-    row-gap: 8px;
+    row-gap: 6px;
+    column-gap: 8px;
+  }
+
+  .top-right-group {
+    display: contents;
+  }
+
+  .status-wing--self {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .status-wing--enemy {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .top-bar .utility-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+
+  .top-bar--lobby .utility-bar {
+    width: auto;
+    justify-content: flex-end;
   }
 
   .turn-pill-stack {
     grid-column: 1 / -1;
-    order: 3;
+    grid-row: 3;
+  }
+
+  .turn-pill {
+    padding: 7px 16px;
+    font-size: 13.5px;
   }
 
   .status-wing {
-    padding: 7px 10px;
+    padding: 6px 10px;
   }
 
   .fleet-pips {

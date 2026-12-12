@@ -32,32 +32,32 @@ const PALETTES: Record<
   cyan: {
     hull: 0x0e1d38,
     trim: 0x24e8ff,
-    core: 0xa6fdff,
-    emissiveIntensity: 1.25,
+    core: 0x7df5ff,
+    emissiveIntensity: 0.78,
     opacity: 1,
     transparent: false,
   },
   magenta: {
     hull: 0x2a102f,
     trim: 0xff2d8d,
-    core: 0xffa6d6,
-    emissiveIntensity: 1.3,
+    core: 0xff85c4,
+    emissiveIntensity: 0.82,
     opacity: 1,
     transparent: false,
   },
   valid: {
     hull: 0x13384a,
     trim: 0x3ef8ff,
-    core: 0xd0ffff,
-    emissiveIntensity: 1.45,
+    core: 0xb8fcff,
+    emissiveIntensity: 0.95,
     opacity: 0.64,
     transparent: true,
   },
   invalid: {
     hull: 0x3d1022,
     trim: 0xff3b5c,
-    core: 0xff9aa8,
-    emissiveIntensity: 1.55,
+    core: 0xff8fa0,
+    emissiveIntensity: 1.05,
     opacity: 0.7,
     transparent: true,
   },
@@ -240,7 +240,7 @@ export function createResonatorMesh(
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
       emissive: pal.core,
-      emissiveIntensity: pal.emissiveIntensity * 1.45,
+      emissiveIntensity: pal.emissiveIntensity * 1.12,
       transparent: pal.transparent,
       opacity: pal.transparent ? 0.92 : 1,
     }),
@@ -255,7 +255,7 @@ export function createResonatorMesh(
       color: pal.trim,
       map: getContactGlowTexture(),
       transparent: true,
-      opacity: pal.transparent ? 0.24 : 0.36,
+      opacity: pal.transparent ? 0.16 : 0.22,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
@@ -526,7 +526,7 @@ export function createResonatorMesh(
       coreMat.transparent = next.transparent;
       coreMat.opacity = next.transparent ? 0.92 : 1;
       glowMat.color.setHex(next.trim);
-      glowMat.opacity = next.transparent ? 0.24 : 0.36;
+      glowMat.opacity = next.transparent ? 0.16 : 0.22;
     },
     triggerRotateFlash() {
       handle.flash = 1;
@@ -558,12 +558,12 @@ export function createResonatorMesh(
       if (handle.flash > 0.001) {
         handle.flash = Math.max(0, handle.flash - dt * 4.5);
         trimMat.emissive.copy(trimBase).lerp(white, handle.flash * 0.75);
-        trimMat.emissiveIntensity = baseEmissive + handle.flash * 2.4;
-        coreMat.emissiveIntensity = baseEmissive * 1.45 + handle.flash * 2.8;
+        trimMat.emissiveIntensity = baseEmissive + handle.flash * 1.8;
+        coreMat.emissiveIntensity = baseEmissive * 1.12 + handle.flash * 2.0;
       } else {
         trimMat.emissive.copy(trimBase);
         trimMat.emissiveIntensity = baseEmissive;
-        coreMat.emissiveIntensity = baseEmissive * 1.45;
+        coreMat.emissiveIntensity = baseEmissive * 1.12;
       }
 
       if (handle.shake > 0.001) {
@@ -575,7 +575,7 @@ export function createResonatorMesh(
         pivot.rotation.z = 0;
       }
 
-      glowMat.opacity = (PALETTES[currentMode].transparent ? 0.2 : 0.34) + Math.sin(time * 3.4) * 0.05;
+      glowMat.opacity = (PALETTES[currentMode].transparent ? 0.14 : 0.21) + Math.sin(time * 3.4) * 0.035;
 
       for (const fn of animators) {
         fn(time, dt);

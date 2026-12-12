@@ -128,23 +128,23 @@ export class ArenaScene {
     this.renderer.setPixelRatio(initialPr);
     this.renderer.setSize(this.width, this.height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.03;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
     // Rich cool-indigo / cyan / magenta studio tabletop lighting paired with procedural IBL
-    this.scene.add(new THREE.AmbientLight(0x88a8ec, 0.52));
-    this.scene.add(new THREE.HemisphereLight(0x7be0ff, 0x260c30, 0.58));
+    this.scene.add(new THREE.AmbientLight(0x88a8ec, 0.5));
+    this.scene.add(new THREE.HemisphereLight(0x7be0ff, 0x260c30, 0.54));
 
-    const keyLight = new THREE.DirectionalLight(0xf0f7ff, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xf0f7ff, 1.25);
     keyLight.position.set(4, 26, 16);
     this.scene.add(keyLight);
 
-    const cyanRim = new THREE.PointLight(0x2ef2ff, 22, 34, 1.35);
+    const cyanRim = new THREE.PointLight(0x2ef2ff, 16, 34, 1.4);
     cyanRim.position.set(-10.2, 6.8, 7.2);
     this.scene.add(cyanRim);
 
-    const magentaRim = new THREE.PointLight(0xff2d8d, 30, 38, 1.25);
+    const magentaRim = new THREE.PointLight(0xff2d8d, 22, 38, 1.3);
     magentaRim.position.set(9.8, 7.2, 5.4);
     this.scene.add(magentaRim);
 

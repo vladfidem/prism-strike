@@ -48,8 +48,10 @@ export class CameraRig {
 
   getBoardTargets(outSelf: THREE.Vector3, outEnemy: THREE.Vector3): void {
     if (this.isPortrait()) {
-      outSelf.set(0, 0, 7.1);
-      outEnemy.set(0, 0, -7.1);
+      // Portrait UX: interactive enemy target board sits at the bottom (closer & larger for thumb aim),
+      // while informational own defense matrix sits cleanly above it.
+      outSelf.set(0, 0, -7.1);
+      outEnemy.set(0, 0, 7.1);
     } else {
       outSelf.set(-7.05, 0, 0.5);
       outEnemy.set(7.05, 0, -0.5);
@@ -150,7 +152,7 @@ export class CameraRig {
 
     if (this.focusMode === 'placement') {
       if (portrait) {
-        this.scratchCenter.set(0, 0, 7.1 + 1.55);
+        this.scratchCenter.set(0, 0, -7.1 + 1.45);
         this.computeFitSpan(15.6, 14.4, this.scratchCenter, 0.15);
       } else {
         this.scratchCenter.set(-7.05, 0, 0.5 + 0.9);
@@ -161,7 +163,7 @@ export class CameraRig {
 
     if (this.focusMode === 'quick-battle') {
       if (portrait) {
-        this.scratchCenter.set(0, 0, -7.1 + 0.55);
+        this.scratchCenter.set(0, 0, 7.1 + 0.55);
         this.computeFitSpan(15.4, 13.6, this.scratchCenter, 0.1);
       } else {
         this.scratchCenter.set(7.05, 0, -0.5 + 0.45);
@@ -184,10 +186,11 @@ export class CameraRig {
     // Standard side-by-side (desktop) or stacked (portrait) battle & victory with gentle turn focus
     const zoomExtra = Math.max(0, this.zoomCurrent - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM);
     if (portrait) {
-      // Gentle ~22-25% shift along Z toward active board, slightly stronger when zoomed in
-      const biasZ = -this.turnFocusCurrent * (1.7 + zoomExtra * 1.45);
-      this.scratchCenter.set(0, 0, 0.55 + biasZ);
-      this.computeFitSpan(15.6, 27.6, this.scratchCenter, 0.45);
+      // Portrait: enemy is at +7.1 (bottom/closer), self is at -7.1 (top).
+      // Positive turnFocusCurrent (+1 = enemy) gently shifts toward +Z (bottom target board).
+      const biasZ = this.turnFocusCurrent * (1.7 + zoomExtra * 1.45);
+      this.scratchCenter.set(0, 0, 0.35 + biasZ);
+      this.computeFitSpan(15.6, 28.0, this.scratchCenter, 0.45);
     } else {
       // Gentle ~22-25% shift along X toward active board, keeping both boards clearly visible
       const biasX = this.turnFocusCurrent * (1.8 + zoomExtra * 1.75);

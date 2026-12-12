@@ -253,12 +253,12 @@ export class BoardView {
     rowStrip.position.set(-gridSpan / 2 - 0.48, 0.135, 0);
     this.group.add(rowStrip);
 
-    // Front deck caption strip
+    // Front deck caption strip tilted gently toward the 42.5° camera for razor-sharp legibility
     const captionTex = createCaptionTexture(caption, this.captionColorCss(), anisotropy);
     this.captionMat = trackMat(new THREE.MeshBasicMaterial({ map: captionTex, transparent: true, depthWrite: false }));
-    const captionMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(6.2, 0.68)), this.captionMat);
-    captionMesh.rotation.x = -Math.PI / 2;
-    captionMesh.position.set(0, 0.02, gridSpan / 2 + 1.12);
+    const captionMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.2, 1.02)), this.captionMat);
+    captionMesh.rotation.x = -Math.PI / 3.05;
+    captionMesh.position.set(0, 0.14, gridSpan / 2 + 1.18);
     this.group.add(captionMesh);
 
     // Instanced 10×10 beveled tile matrix (1 draw call per board!)
@@ -384,7 +384,7 @@ export class BoardView {
   }
 
   private captionColorCss(): string {
-    return this.side === 'self' ? 'rgba(124, 246, 255, 0.94)' : 'rgba(255, 126, 192, 0.94)';
+    return this.side === 'self' ? 'rgba(182, 249, 255, 0.98)' : 'rgba(255, 178, 220, 0.98)';
   }
 
   setCaption(text: string): void {
@@ -788,10 +788,10 @@ export class BoardView {
       (this.cloakMesh.material as THREE.MeshBasicMaterial).opacity = 0.1 + Math.sin(time * 3.1) * 0.035;
     }
 
-    // Active board perimeter genuinely glows and breathes on its turn
+    // Active board perimeter glows cleanly without over-blooming
     const turnPulse = this.activeTurnBoost > 0 ? 0.5 + Math.sin(time * 3.2) * 0.5 : 0;
-    this.rimLineMat.opacity = 0.52 + this.activeTurnBoost * (0.34 + turnPulse * 0.14);
-    this.rimGlowMat.opacity = 0.24 + this.activeTurnBoost * (0.38 + turnPulse * 0.16);
+    this.rimLineMat.opacity = 0.44 + this.activeTurnBoost * (0.28 + turnPulse * 0.12);
+    this.rimGlowMat.opacity = 0.16 + this.activeTurnBoost * (0.24 + turnPulse * 0.12);
   }
 
   dispose(): void {

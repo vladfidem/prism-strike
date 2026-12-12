@@ -18,18 +18,18 @@ export function createRulerTexture(
   canvas.height = horizontal ? 128 : stepPx * 10;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.font = '700 60px "JetBrains Mono", ui-monospace, monospace';
-  ctx.fillStyle = colorCss;
+  ctx.font = '700 66px "JetBrains Mono", ui-monospace, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = colorCss;
-  ctx.shadowBlur = 10;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = 'rgba(5, 9, 20, 0.92)';
+  ctx.fillStyle = colorCss;
   labels.forEach((label, i) => {
-    if (horizontal) {
-      ctx.fillText(label, i * stepPx + stepPx / 2, canvas.height / 2);
-    } else {
-      ctx.fillText(label, canvas.width / 2, i * stepPx + stepPx / 2);
-    }
+    const x = horizontal ? i * stepPx + stepPx / 2 : canvas.width / 2;
+    const y = horizontal ? canvas.height / 2 : i * stepPx + stepPx / 2;
+    ctx.strokeText(label, x, y);
+    ctx.fillText(label, x, y);
   });
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = anisotropy;
@@ -43,15 +43,17 @@ export function createRulerTexture(
 export function createCaptionTexture(text: string, colorCss: string, anisotropy = 4): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1280;
-  canvas.height = 140;
+  canvas.height = 180;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.font = '700 54px "Exo 2", system-ui, sans-serif';
-  ctx.fillStyle = colorCss;
+  ctx.font = '800 76px "Exo 2", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = colorCss;
-  ctx.shadowBlur = 14;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = 'rgba(4, 8, 18, 0.96)';
+  ctx.fillStyle = colorCss;
+  ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = anisotropy;

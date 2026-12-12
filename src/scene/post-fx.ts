@@ -112,10 +112,10 @@ export function createPostFxRig(
   const bloomScale = profile.bloomScale;
   const bloomW = Math.max(2, Math.floor(safeW * bloomScale));
   const bloomH = Math.max(2, Math.floor(safeH * bloomScale));
-  // With HDR HalfFloat render target, a slightly higher threshold keeps edges crisp and blooms only neon/plasma
-  const bloomThreshold = useHalfFloat ? 0.78 : 0.66;
-  const bloomStrength = profile.effectiveTier === 'high' ? 0.42 : 0.34;
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(bloomW, bloomH), bloomStrength, 0.38, bloomThreshold);
+  // Balanced HDR bloom: highlights neon cores without washing out metallic detail or text
+  const bloomThreshold = useHalfFloat ? 0.94 : 0.78;
+  const bloomStrength = profile.effectiveTier === 'high' ? 0.24 : 0.19;
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(bloomW, bloomH), bloomStrength, 0.26, bloomThreshold);
   bloomPass.enabled = profile.bloomEnabled;
   composer.addPass(bloomPass);
 

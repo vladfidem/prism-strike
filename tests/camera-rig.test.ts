@@ -25,9 +25,15 @@ describe('CameraRig turn focus, zoom, and viewport resilience', () => {
     expect(selfX).toBeGreaterThan(-3.5);
   });
 
-  it('gently shifts along Z axis on portrait viewports (mobile Safari)', () => {
+  it('places enemy board at bottom (+Z) and self board at top (-Z) on portrait viewports and focuses toward active board', () => {
     const rig = new CameraRig(390, 844);
     expect(rig.isPortrait()).toBe(true);
+    const selfPos = new THREE.Vector3();
+    const enemyPos = new THREE.Vector3();
+    rig.getBoardTargets(selfPos, enemyPos);
+    expect(enemyPos.z).toBeGreaterThan(0);
+    expect(selfPos.z).toBeLessThan(0);
+
     rig.setFocusMode('battle');
 
     rig.setTurnFocus('enemy');
@@ -38,10 +44,10 @@ describe('CameraRig turn focus, zoom, and viewport resilience', () => {
     rig.snapToDesired();
     const selfZ = rig.lookCurrent.z;
 
-    // Enemy board is at -7.1, self board is at +7.1
-    expect(enemyZ).toBeLessThan(selfZ - 2.0);
-    expect(enemyZ).toBeGreaterThan(-4.0);
-    expect(selfZ).toBeLessThan(4.0);
+    // Enemy board is at +7.1 (closer/bottom), self board is at -7.1 (top)
+    expect(enemyZ).toBeGreaterThan(selfZ + 2.0);
+    expect(enemyZ).toBeLessThan(4.0);
+    expect(selfZ).toBeGreaterThan(-4.0);
   });
 
   it('clamps zoom within [MIN_ZOOM, MAX_ZOOM] and brings camera closer smoothly', () => {

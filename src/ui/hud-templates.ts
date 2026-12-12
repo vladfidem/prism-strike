@@ -1,0 +1,507 @@
+import {
+  OVERDRIVE_MAX,
+  RESONATOR_CATALOG,
+  type FleetStatusEntry,
+  type ResonatorType,
+} from '../game/engine.mjs';
+import type { Dictionary } from '../i18n';
+import { MAX_ZOOM, MIN_ZOOM } from '../scene/camera-rig';
+import type { QualityPreset } from '../scene/quality';
+import type { HudSnapshot } from './hud';
+
+export function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function gearIconSvg(): string {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+}
+
+function soundIconSvg(muted: boolean): string {
+  if (muted) {
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>`;
+}
+
+function renderFleetPips(status: FleetStatusEntry[]): string {
+  return status
+    .map((entry) => {
+      let units = '';
+      for (let i = 0; i < entry.total; i += 1) {
+        const alive = i < entry.remaining;
+        const cells = '<span class="pip-cell"></span>'.repeat(entry.size);
+        units += `<span class="pip-unit ${alive ? '' : 'pip-unit--dead'}" title="${escapeHtml(entry.name)}">${cells}</span>`;
+      }
+      return units;
+    })
+    .join('');
+}
+
+function renderFleetPopoverRows(status: FleetStatusEntry[], t: Dictionary): string {
+  return status
+    .map((entry) => {
+      let units = '';
+      for (let i = 0; i < entry.total; i += 1) {
+        const alive = i < entry.remaining;
+        const cells = '<span class="pip-cell"></span>'.repeat(entry.size);
+        units += `<span class="pip-unit ${alive ? '' : 'pip-unit--dead'}">${cells}</span>`;
+      }
+      return `
+        <div class="fleet-pop-row ${entry.remaining === 0 ? 'is-depleted' : ''}">
+          <span class="fleet-pop-row__meta">
+            <strong>${escapeHtml(entry.name)}</strong>
+            <small>${escapeHtml(t.resonatorRole[entry.type])}</small>
+          </span>
+          <span class="fleet-pop-row__pips">${units}</span>
+          <span class="fleet-pop-row__qty">${entry.remaining}/${entry.total}</span>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+export function renderZoomControls(zoom: number, t: Dictionary, extraClass = ''): string {
+  const canOut = zoom > MIN_ZOOM + 0.01;
+  const canIn = zoom < MAX_ZOOM - 0.01;
+  const zoomLabel = `${zoom.toFixed(2).replace(/0$/, '')}×`;
+  return `
+    <div class="zoom-bar hud-interactive ${extraClass}" role="group" aria-label="${escapeHtml(t.zoomResetLabel)}">
+      <button type="button" class="icon-btn zoom-btn" data-action="zoom-out" aria-label="${escapeHtml(t.zoomOutLabel)}" title="${escapeHtml(t.zoomOutLabel)}" ${canOut ? '' : 'disabled'}>−</button>
+      <button type="button" class="icon-btn zoom-btn zoom-btn--val" data-action="zoom-reset" aria-label="${escapeHtml(t.zoomResetLabel)}" title="${escapeHtml(t.zoomResetLabel)}">${zoomLabel}</button>
+      <button type="button" class="icon-btn zoom-btn" data-action="zoom-in" aria-label="${escapeHtml(t.zoomInLabel)}" title="${escapeHtml(t.zoomInLabel)}" ${canIn ? '' : 'disabled'}>+</button>
+    </div>
+  `;
+}
+
+function renderSettingsPopover(snap: HudSnapshot, t: Dictionary): string {
+  if (!snap.settingsOpen) return '';
+  const qualityOptions: Array<{ id: QualityPreset; label: string }> = [
+    { id: 'auto', label: t.qualityAuto },
+    { id: 'high', label: t.qualityHigh },
+    { id: 'medium', label: t.qualityMedium },
+  ];
+  return `
+    <div class="settings-popover hud-interactive" role="dialog" aria-label="${escapeHtml(t.settingsLabel)}">
+      <div class="settings-row">
+        <span class="settings-row__label">${escapeHtml(t.languageLabel)}</span>
+        <div class="seg-group">
+          <button type="button" class="seg-btn ${snap.locale === 'uk' ? 'is-active' : ''}" data-set-locale="uk">UA</button>
+          <button type="button" class="seg-btn ${snap.locale === 'en' ? 'is-active' : ''}" data-set-locale="en">EN</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <span class="settings-row__label">${escapeHtml(t.qualityLabel)}</span>
+        <div class="seg-group">
+          ${qualityOptions
+            .map(
+              (opt) =>
+                `<button type="button" class="seg-btn ${snap.qualityPreset === opt.id ? 'is-active' : ''}" data-set-quality="${opt.id}">${escapeHtml(opt.label)}</button>`,
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="settings-row">
+        <span class="settings-row__label">${escapeHtml(t.soundLabel)}</span>
+        <button type="button" class="seg-btn seg-btn--wide ${snap.muted ? '' : 'is-active'}" data-action="toggle-mute">
+          ${soundIconSvg(snap.muted)}
+          <span>${escapeHtml(snap.muted ? t.soundOff : t.soundOn)}</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderUtilities(
+  snap: HudSnapshot,
+  t: Dictionary,
+  options: { includeLeave: boolean; includeZoomInline: boolean; showDirectLang?: boolean },
+): string {
+  return `
+    <div class="utility-bar hud-interactive">
+      ${options.includeZoomInline ? renderZoomControls(snap.zoom, t, 'zoom-bar--inline') : ''}
+      <div class="utility-actions">
+        ${
+          options.showDirectLang
+            ? `<button
+                type="button"
+                class="icon-btn lang-pill"
+                data-action="toggle-locale"
+                aria-label="${escapeHtml(t.localeToggleAria)}"
+                title="${escapeHtml(t.localeToggleAria)}"
+              >
+                <span class="lang-pill__item ${snap.locale === 'uk' ? 'is-active' : ''}">UA</span>
+                <span class="lang-pill__sep" aria-hidden="true">/</span>
+                <span class="lang-pill__item ${snap.locale === 'en' ? 'is-active' : ''}">EN</span>
+              </button>`
+            : ''
+        }
+        <div class="settings-anchor">
+          <button
+            type="button"
+            class="icon-btn ${snap.settingsOpen ? 'is-open' : ''}"
+            data-action="toggle-settings"
+            aria-expanded="${snap.settingsOpen ? 'true' : 'false'}"
+            aria-label="${escapeHtml(t.settingsLabel)}"
+            title="${escapeHtml(t.settingsLabel)}"
+          >
+            ${gearIconSvg()}
+          </button>
+          ${renderSettingsPopover(snap, t)}
+        </div>
+        ${options.includeLeave ? `<button type="button" class="icon-btn icon-btn--danger" data-action="leave">${escapeHtml(t.leaveLabel)}</button>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
+  return `
+    <p class="brand-tagline">${escapeHtml(t.tagline)}</p>
+    <div class="mode-list">
+      <button type="button" class="mode-btn" data-action="start-ai">
+        <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeAiHint)}</span>
+      </button>
+      <button type="button" class="mode-btn mode-btn--hotseat" data-action="start-hotseat">
+        <span class="mode-btn__title">${escapeHtml(t.modeHotseat)}</span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeHotseatHint)}</span>
+      </button>
+      <button type="button" class="mode-btn mode-btn--lan" data-action="open-lan">
+        <span class="mode-btn__title">${escapeHtml(t.modeLan)}</span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeLanHint)}</span>
+      </button>
+    </div>
+    <div class="lobby-toggles">
+      <label class="toggle-row">
+        <input type="checkbox" data-toggle="overdrive" ${snap.overdriveEnabled ? 'checked' : ''} />
+        <span>
+          <span class="toggle-row__label">${escapeHtml(t.overdriveLabel)}</span>
+          <span class="toggle-row__hint">${escapeHtml(t.overdriveHint)}</span>
+        </span>
+      </label>
+      <label class="toggle-row">
+        <input type="checkbox" data-toggle="quick-battle" ${snap.quickBattle ? 'checked' : ''} />
+        <span>
+          <span class="toggle-row__label">${escapeHtml(t.quickBattleLabel)}</span>
+          <span class="toggle-row__hint">${escapeHtml(t.quickBattleHint)}</span>
+        </span>
+      </label>
+    </div>
+  `;
+}
+
+export function renderLanSetupBody(snap: HudSnapshot, t: Dictionary): string {
+  return `
+    <p class="brand-tagline">${escapeHtml(t.openOnWifiHint)}</p>
+    ${snap.lanError ? `<div class="error-banner" role="alert">${escapeHtml(snap.lanError)}</div>` : ''}
+    <button type="button" class="btn btn--primary" data-action="lan-create" ${snap.lanBusy ? 'disabled' : ''}>
+      ${escapeHtml(t.createRoom)}
+    </button>
+    <label class="toggle-row">
+      <input type="checkbox" data-toggle="overdrive" ${snap.overdriveEnabled ? 'checked' : ''} />
+      <span>
+        <span class="toggle-row__label">${escapeHtml(t.overdriveLabel)}</span>
+        <span class="toggle-row__hint">${escapeHtml(t.overdriveHint)}</span>
+      </span>
+    </label>
+    <form class="lan-form-row" data-form="lan-join">
+      <input
+        id="lan-code-input"
+        class="code-input"
+        type="text"
+        maxlength="4"
+        autocomplete="off"
+        spellcheck="false"
+        value="${escapeHtml(snap.joinCodeDraft)}"
+        placeholder="${escapeHtml(t.roomCodePlaceholder)}"
+        aria-label="${escapeHtml(t.roomCodeLabel)}"
+      />
+      <button type="submit" class="btn btn--magenta" ${snap.lanBusy || snap.joinCodeDraft.trim().length < 4 ? 'disabled' : ''}>
+        ${escapeHtml(t.joinAction)}
+      </button>
+    </form>
+    <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>
+  `;
+}
+
+export function renderLanWaitingBody(snap: HudSnapshot, t: Dictionary): string {
+  const inviteUrl = snap.lanInvite?.roomUrl ?? `${window.location.origin}/?room=${snap.roomCode}`;
+  const qrHint = snap.lanInvite?.isPublic ? t.scanQrHintPublic : t.scanQrHint;
+  return `
+    <div class="room-code-display">
+      <span>${escapeHtml(t.roomCodeLabel)}</span>
+      <span class="room-code-display__value">${escapeHtml(snap.roomCode)}</span>
+    </div>
+    <p class="brand-tagline">${escapeHtml(qrHint)}</p>
+    <div class="qr-frame">
+      ${snap.lanInvite?.qrDataUrl ? `<img src="${snap.lanInvite.qrDataUrl}" alt="QR ${escapeHtml(snap.roomCode)}" />` : ''}
+      <div class="invite-url">${escapeHtml(inviteUrl)}</div>
+      <button type="button" class="btn btn--primary" data-action="copy-invite">
+        ${escapeHtml(snap.copiedLink ? t.copied : t.copyLink)}
+      </button>
+    </div>
+    <p class="waiting-note">${escapeHtml(t.waitingOpponent)}</p>
+    <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>
+  `;
+}
+
+export function renderPlacementScreen(snap: HudSnapshot, t: Dictionary): string {
+  const counts = new Map<ResonatorType, number>();
+  for (const r of snap.placementResonators) {
+    counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
+  }
+  const allPlaced = snap.placementResonators.length === 10;
+  const blueprintsHtml = RESONATOR_CATALOG.map((spec) => {
+    const left = spec.count - (counts.get(spec.type) ?? 0);
+    const selected = snap.selectedType === spec.type && left > 0;
+    return `
+      <button
+        type="button"
+        class="blueprint-btn ${selected ? 'is-selected' : ''}"
+        data-blueprint="${spec.type}"
+        ${left <= 0 || snap.waitingOpponentFleet ? 'disabled' : ''}
+      >
+        <span class="blueprint-blocks">${'<span></span>'.repeat(spec.size)}</span>
+        <span class="blueprint-meta">
+          <strong>${spec.name}</strong>
+          <small>${escapeHtml(t.resonatorRole[spec.type])}</small>
+        </span>
+        <span class="blueprint-qty">×${left}</span>
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <header class="top-bar top-bar--placement">
+      <div class="top-left-slot">${snap.roomCode ? `<span class="room-chip">${escapeHtml(t.roomCodeLabel)}: ${escapeHtml(snap.roomCode)}</span>` : ''}</div>
+      <div class="turn-pill-stack">
+        <div class="turn-pill">${escapeHtml(t.placementTitle(snap.placementPlayerLabel))}</div>
+        ${snap.waitingOpponentFleet ? `<div class="combo-chip">${escapeHtml(t.waitingOpponentFleet)}</div>` : ''}
+        ${snap.reconnecting ? `<div class="reconnect-chip">${escapeHtml(t.reconnectingNotice)}</div>` : ''}
+        ${snap.peerReconnecting ? `<div class="reconnect-chip">${escapeHtml(t.peerReconnectingNotice)}</div>` : ''}
+      </div>
+      <div class="top-right-group">
+        ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: true })}
+      </div>
+    </header>
+    <section class="bottom-dock hud-interactive">
+      <p class="placement-hint">${escapeHtml(t.placementHint)}</p>
+      <div class="dock-row">
+        ${blueprintsHtml}
+        <span class="dock-divider" aria-hidden="true"></span>
+        <button type="button" class="btn" data-action="rotate" ${snap.waitingOpponentFleet ? 'disabled' : ''}>
+          ${escapeHtml(t.rotateAction)} · ${escapeHtml(snap.orientation === 'h' ? t.orientationH : t.orientationV)}
+        </button>
+        <button type="button" class="btn" data-action="random" ${snap.waitingOpponentFleet ? 'disabled' : ''}>
+          ${escapeHtml(t.randomAction)}
+        </button>
+        <button type="button" class="btn" data-action="clear" ${snap.placementResonators.length === 0 || snap.waitingOpponentFleet ? 'disabled' : ''}>
+          ${escapeHtml(t.clearAction)}
+        </button>
+        <button type="button" class="btn btn--primary" data-action="confirm-fleet" ${!allPlaced || snap.waitingOpponentFleet ? 'disabled' : ''}>
+          ${escapeHtml(t.readyAction)}
+        </button>
+      </div>
+    </section>
+  `;
+}
+
+export function renderHandoffScreen(snap: HudSnapshot, t: Dictionary): string {
+  return `
+    <header class="top-bar top-bar--lobby">
+      ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: false })}
+    </header>
+    <div class="curtain-overlay hud-interactive">
+      <div class="curtain-card">
+        <h2>${escapeHtml(t.handoffTitle(snap.handoffTargetLabel))}</h2>
+        <p>${escapeHtml(t.handoffPlacementBody)}</p>
+        <button type="button" class="btn btn--primary" data-action="continue-handoff">
+          ${escapeHtml(t.handoffContinue)}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
+  const view = snap.matchView;
+  const isMyTurn = view !== null && view.activePlayer === view.viewerIndex && view.phase === 'battle';
+  const combo = view ? view.self.combo : 0;
+  const showOverdrive = snap.screen === 'battle' && view !== null && view.config.overdriveEnabled;
+  const odCharge = view?.self.overdrive ?? 0;
+  const odReady = isMyTurn && odCharge >= OVERDRIVE_MAX;
+
+  let overlayHtml = '';
+  if (snap.peerDisconnected) {
+    overlayHtml = `
+      <div class="curtain-overlay hud-interactive">
+        <div class="curtain-card">
+          <h2>${escapeHtml(t.opponentDisconnected)}</h2>
+          <div class="card-actions">
+            <button type="button" class="btn btn--primary" data-action="leave">${escapeHtml(t.lobbyAction)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (snap.shieldTargetLabel) {
+    overlayHtml = `
+      <div class="curtain-overlay curtain-overlay--shield hud-interactive" data-shield-key="${snap.shieldKey}">
+        <div class="curtain-card">
+          <h2>${escapeHtml(t.shieldTitle(snap.shieldTargetLabel))}</h2>
+          <div class="shield-progress"><div class="shield-progress__bar"></div></div>
+          <button type="button" class="btn" data-action="reveal-shield">${escapeHtml(t.shieldRevealNow)}</button>
+        </div>
+      </div>
+    `;
+  } else if (snap.screen === 'finished' && view) {
+    const iWon = view.winner === view.viewerIndex;
+    const heading =
+      snap.mode === 'hotseat'
+        ? t.victoryTitle(view.winner === 0 ? t.player1 : t.player2)
+        : iWon
+          ? t.victoryTitle(t.you)
+          : t.defeatTitle;
+    const stats = snap.mode === 'hotseat' && view.winner !== view.viewerIndex ? view.enemy.stats : view.self.stats;
+    const accuracy = stats.shots > 0 ? Math.round((stats.hits / stats.shots) * 100) : 0;
+    overlayHtml = `
+      <div class="curtain-overlay curtain-overlay--endgame hud-interactive">
+        <div class="curtain-card">
+          <h2>${escapeHtml(heading)}</h2>
+          <div class="stats-grid">
+            <div class="stat-box"><strong>${stats.shots}</strong><span>${escapeHtml(t.statShots)}</span></div>
+            <div class="stat-box"><strong>${accuracy}%</strong><span>${escapeHtml(t.statAccuracy)}</span></div>
+            <div class="stat-box"><strong>${stats.maxCombo}×</strong><span>${escapeHtml(t.statMaxCombo)}</span></div>
+            <div class="stat-box"><strong>${stats.shattered}</strong><span>${escapeHtml(t.statShattered)}</span></div>
+          </div>
+          ${snap.waitingRematch ? `<p class="waiting-note">${escapeHtml(t.waitingRematch)}</p>` : ''}
+          <div class="card-actions">
+            <button type="button" class="btn btn--primary" data-action="rematch" ${snap.waitingRematch ? 'disabled' : ''}>
+              ${escapeHtml(t.rematchAction)}
+            </button>
+            <button type="button" class="btn" data-action="leave">${escapeHtml(t.lobbyAction)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const selfOpen = snap.fleetPopoverSide === 'self';
+  const enemyOpen = snap.fleetPopoverSide === 'enemy';
+
+  return `
+    <header class="top-bar top-bar--battle">
+      ${
+        view
+          ? `<div class="status-anchor status-anchor--self hud-interactive">
+              <button
+                type="button"
+                class="status-wing status-wing--self ${selfOpen ? 'is-open' : ''}"
+                data-action="toggle-fleet-popover"
+                data-side="self"
+                aria-expanded="${selfOpen ? 'true' : 'false'}"
+                title="${escapeHtml(t.fleetDetailsHint)}"
+              >
+                <div class="status-wing__head">
+                  <span class="status-wing__name">${escapeHtml(snap.selfLabel)}</span>
+                  <span class="status-wing__count">${view.self.remainingSegments}</span>
+                  <span class="status-wing__caret" aria-hidden="true">▾</span>
+                </div>
+                <div class="fleet-pips">${renderFleetPips(view.self.fleetStatus)}</div>
+              </button>
+              ${
+                selfOpen
+                  ? `<div class="fleet-popover fleet-popover--self" role="dialog" aria-label="${escapeHtml(snap.selfLabel)}">
+                      ${renderFleetPopoverRows(view.self.fleetStatus, t)}
+                    </div>`
+                  : ''
+              }
+            </div>`
+          : '<div></div>'
+      }
+      <div class="turn-pill-stack">
+        <div class="turn-pill ${snap.isEnemyTurnTone ? 'turn-pill--enemy' : ''}">${escapeHtml(snap.turnText)}</div>
+        ${combo >= 2 && isMyTurn ? `<div class="combo-chip">${escapeHtml(t.popupChain(combo))}</div>` : ''}
+        ${snap.ghostActive ? `<div class="ghost-chip">${escapeHtml(t.ghostLock)}</div>` : ''}
+        ${snap.reconnecting ? `<div class="reconnect-chip">${escapeHtml(t.reconnectingNotice)}</div>` : ''}
+        ${snap.peerReconnecting ? `<div class="reconnect-chip">${escapeHtml(t.peerReconnectingNotice)}</div>` : ''}
+        ${snap.mode === 'hotseat' && snap.quickBattle && snap.screen === 'battle' ? `<div class="room-chip">${escapeHtml(t.quickBattleBadge)}</div>` : ''}
+      </div>
+      <div class="top-right-group">
+        ${
+          view
+            ? `<div class="status-anchor status-anchor--enemy hud-interactive">
+                <button
+                  type="button"
+                  class="status-wing status-wing--enemy ${enemyOpen ? 'is-open' : ''}"
+                  data-action="toggle-fleet-popover"
+                  data-side="enemy"
+                  aria-expanded="${enemyOpen ? 'true' : 'false'}"
+                  title="${escapeHtml(t.fleetDetailsHint)}"
+                >
+                  <div class="status-wing__head">
+                    <span class="status-wing__caret" aria-hidden="true">▾</span>
+                    <span class="status-wing__count">${view.enemy.remainingSegments}</span>
+                    <span class="status-wing__name">${escapeHtml(snap.enemyLabel)}</span>
+                  </div>
+                  <div class="fleet-pips">${renderFleetPips(view.enemy.fleetStatus)}</div>
+                </button>
+                ${
+                  enemyOpen
+                    ? `<div class="fleet-popover fleet-popover--enemy" role="dialog" aria-label="${escapeHtml(snap.enemyLabel)}">
+                        ${renderFleetPopoverRows(view.enemy.fleetStatus, t)}
+                      </div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+        ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: snap.screen === 'battle' })}
+      </div>
+    </header>
+    <footer class="bottom-battle-bar">
+      ${
+        showOverdrive
+          ? `<section class="overdrive-dock hud-interactive ${odReady ? 'is-ready' : ''}">
+              <div class="od-meter">
+                <span class="od-cells">
+                  ${Array.from({ length: OVERDRIVE_MAX }, (_, i) => `<span class="od-cell ${i < odCharge ? 'is-filled' : ''}"></span>`).join('')}
+                </span>
+                <span class="od-label od-label--full">${escapeHtml(odReady ? t.overdriveReady : t.overdriveCharge(odCharge, OVERDRIVE_MAX))}</span>
+                <span class="od-label od-label--short">${odCharge}/${OVERDRIVE_MAX}</span>
+              </div>
+              <div class="od-actions">
+                <button
+                  type="button"
+                  class="btn btn--gold ${snap.activeTool === 'scan' ? 'is-active' : ''}"
+                  data-tool="scan"
+                  title="${escapeHtml(t.echoScanHint)}"
+                  ${!odReady ? 'disabled' : ''}
+                >
+                  <span class="btn-label--full">${escapeHtml(t.echoScanName)}</span>
+                  <span class="btn-label--short">${escapeHtml(t.echoScanShort)}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--gold ${snap.activeTool === 'ricochet' ? 'is-active' : ''}"
+                  data-tool="ricochet"
+                  title="${escapeHtml(t.ricochetHint)}"
+                  ${!odReady ? 'disabled' : ''}
+                >
+                  <span class="btn-label--full">${escapeHtml(t.ricochetName)}</span>
+                  <span class="btn-label--short">${escapeHtml(t.ricochetShort)}</span>
+                </button>
+                ${snap.activeTool !== 'fire' ? `<button type="button" class="btn btn--cancel" data-tool="fire">${escapeHtml(t.cancelAbility)}</button>` : ''}
+              </div>
+            </section>`
+          : '<div></div>'
+      }
+      ${snap.screen === 'battle' ? renderZoomControls(snap.zoom, t, 'zoom-bar--desktop') : ''}
+    </footer>
+    ${overlayHtml}
+  `;
+}

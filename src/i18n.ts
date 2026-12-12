@@ -1,6 +1,8 @@
 export type Locale = 'uk' | 'en';
 
 export interface Dictionary {
+  stageAriaLabel: string;
+  localeToggleAria: string;
   tagline: string;
   modeAi: string;
   modeAiHint: string;
@@ -22,6 +24,7 @@ export interface Dictionary {
   waitingOpponent: string;
   waitingOpponentFleet: string;
   scanQrHint: string;
+  scanQrHintPublic: string;
   openOnWifiHint: string;
   roomCodeLabel: string;
   lanErrorConnect: string;
@@ -29,6 +32,8 @@ export interface Dictionary {
   lanErrorRoomFull: string;
   lanErrorGeneric: string;
   opponentDisconnected: string;
+  reconnectingNotice: string;
+  peerReconnectingNotice: string;
   placementTitle: (playerLabel: string) => string;
   placementHint: string;
   rotateAction: string;
@@ -75,21 +80,45 @@ export interface Dictionary {
   cellsUnit: string;
   ghostLock: string;
   quickBattleBadge: string;
+  qualityLabel: string;
+  qualityAuto: string;
+  qualityHigh: string;
+  qualityMedium: string;
+  settingsLabel: string;
+  languageLabel: string;
+  soundLabel: string;
+  soundOn: string;
+  soundOff: string;
+  fleetDetailsHint: string;
+  echoScanShort: string;
+  ricochetShort: string;
+  zoomInLabel: string;
+  zoomOutLabel: string;
+  zoomResetLabel: string;
+  popupHit: string;
+  popupChain: (combo: number) => string;
+  popupShattered: string;
+  popupVoid: string;
+  popupScan: (label: string) => string;
+  popupRicochet: string;
   resonatorRole: Record<'titan' | 'prism' | 'pulse' | 'spark', string>;
 }
 
 const UK: Dictionary = {
-  tagline: 'Кінетична неонова дуель на двох у 2.5D. Розгорни кристалічні резонатори щита й знищ ворожу матрицю раніше за суперника.',
+  stageAriaLabel: 'Ігрова арена PRISM STRIKE',
+  localeToggleAria: 'Перемкнути мову інтерфейсу',
+  tagline:
+    'Кінетична неонова дуель на двох у 2.5D. Розгорни кристалічні резонатори щита й знищ ворожу матрицю раніше за суперника.',
   modeAi: 'Соло проти бота',
   modeAiHint: 'Швидка партія проти тактичного ШІ з аналізом щільності поля.',
   modeHotseat: 'На одному екрані',
-  modeHotseatHint: 'Класичний Hotseat для двох із завісами приватності.',
-  modeLan: 'Гра через LAN',
+  modeHotseatHint: 'Класична дуель для двох на одному пристрої із завісами приватності.',
+  modeLan: 'Онлайн / LAN Арена',
   modeLanHint: 'Кімната з 4-літерним кодом, QR-посиланням і живим привидом прицілу.',
-  overdriveLabel: 'Режим OVERDRIVE',
-  overdriveHint: '3 влучання заряджають ECHO SCAN (2×2) або RICOCHET BEAM.',
+  overdriveLabel: 'Режим Овердрайв',
+  overdriveHint: '3 влучання заряджають ЕХО-СКАН (2×2) або РИКОШЕТ-ПРОМІНЬ.',
   quickBattleLabel: 'Швидкий бій',
-  quickBattleHint: 'У Hotseat приховує цілі власні модулі, щоб битися без пауз.',
+  quickBattleHint: 'У грі на одному екрані приховує цілі власні модулі, щоб битися без пауз.',
   createRoom: 'Створити кімнату',
   joinRoom: 'Приєднатися за кодом',
   roomCodePlaceholder: 'Наприклад, K7XM',
@@ -100,13 +129,16 @@ const UK: Dictionary = {
   waitingOpponent: 'Очікуємо другого гравця у кімнаті…',
   waitingOpponentFleet: 'Матрицю зафіксовано. Чекаємо готовність суперника…',
   scanQrHint: 'Відскануйте QR телефоном у тому ж Wi-Fi або відкрийте посилання:',
-  openOnWifiHint: 'Обидва пристрої мають бути підключені до однієї мережі Wi-Fi.',
+  scanQrHintPublic: 'Поділіться посиланням або QR — працює з будь-якої мережі:',
+  openOnWifiHint: 'Працює в одній мережі Wi-Fi або онлайн через публічне посилання (ngrok).',
   roomCodeLabel: 'Код кімнати',
-  lanErrorConnect: 'Не вдалося підключитися до локального сервера гри.',
+  lanErrorConnect: 'Не вдалося підключитися до сервера гри.',
   lanErrorRoomNotFound: 'Кімнату з таким кодом не знайдено.',
   lanErrorRoomFull: 'У цій кімнаті вже двоє гравців.',
   lanErrorGeneric: 'Помилка мережі. Спробуйте ще раз.',
   opponentDisconnected: 'Суперник відключився від кімнати.',
+  reconnectingNotice: 'Відновлюємо з’єднання з кімнатою…',
+  peerReconnectingNotice: 'Суперник відновлює зв’язок…',
   placementTitle: (playerLabel) => `Розстановка щита: ${playerLabel}`,
   placementHint: 'Перетягни модуль на матрицю або клікни. Поворот — R, права кнопка чи клік по модулю.',
   rotateAction: 'Повернути (R)',
@@ -129,11 +161,11 @@ const UK: Dictionary = {
   handoffContinue: 'Готово, відкрити матрицю',
   shieldTitle: (playerLabel) => `Хід переходить: ${playerLabel}`,
   shieldRevealNow: 'Відкрити зараз',
-  overdriveReady: 'OVERDRIVE готовий',
+  overdriveReady: 'Овердрайв готовий',
   overdriveCharge: (value, max) => `Заряд ${value}/${max}`,
-  echoScanName: 'ECHO SCAN 2×2',
+  echoScanName: 'ЕХО-СКАН 2×2',
   echoScanHint: 'Показує кількість сегментів у квадраті 2×2 (0, 1, 2+).',
-  ricochetName: 'RICOCHET BEAM',
+  ricochetName: 'РИКОШЕТ-ПРОМІНЬ',
   ricochetHint: 'При влучанні автоматично добиває сусідню клітинку.',
   cancelAbility: 'Скасувати',
   victoryTitle: (winnerLabel) => `Перемога: ${winnerLabel}`,
@@ -153,6 +185,27 @@ const UK: Dictionary = {
   cellsUnit: 'кл.',
   ghostLock: 'Приціл суперника на вашому полі',
   quickBattleBadge: 'Щит замасковано',
+  qualityLabel: 'Графіка',
+  qualityAuto: 'Авто',
+  qualityHigh: 'Висока',
+  qualityMedium: 'Середня',
+  settingsLabel: 'Налаштування',
+  languageLabel: 'Мова',
+  soundLabel: 'Звук',
+  soundOn: 'Увімкнено',
+  soundOff: 'Вимкнено',
+  fleetDetailsHint: 'Показати склад флоту',
+  echoScanShort: 'ЕХО-СКАН',
+  ricochetShort: 'РИКОШЕТ',
+  zoomInLabel: 'Наблизити',
+  zoomOutLabel: 'Віддалити',
+  zoomResetLabel: 'Скинути масштаб',
+  popupHit: 'ВЛУЧАННЯ!',
+  popupChain: (combo) => `${combo}× СЕРІЯ!`,
+  popupShattered: 'ЗНИЩЕНО!',
+  popupVoid: 'ПРОМАХ',
+  popupScan: (label) => `СКАН ${label}`,
+  popupRicochet: 'РИКОШЕТ!',
   resonatorRole: {
     titan: 'Реактор',
     prism: 'Лазерне реле',
@@ -162,12 +215,14 @@ const UK: Dictionary = {
 };
 
 const EN: Dictionary = {
+  stageAriaLabel: 'PRISM STRIKE battle arena',
+  localeToggleAria: 'Switch interface language',
   tagline: 'Kinetic neon 2.5D tabletop duel. Deploy crystalline shield resonators and shatter the opposing matrix first.',
   modeAi: 'Solo vs Bot',
   modeAiHint: 'Play against a density-hunting tactical AI.',
   modeHotseat: 'Local Hotseat',
   modeHotseatHint: 'Two players on one device with privacy transitions.',
-  modeLan: 'LAN Arena',
+  modeLan: 'Online / LAN Arena',
   modeLanHint: '4-letter room code, QR link, and live opponent ghost reticle.',
   overdriveLabel: 'OVERDRIVE mode',
   overdriveHint: '3 hits charge ECHO SCAN (2×2) or RICOCHET BEAM.',
@@ -183,13 +238,16 @@ const EN: Dictionary = {
   waitingOpponent: 'Waiting for opponent to join…',
   waitingOpponentFleet: 'Matrix locked. Waiting for opponent…',
   scanQrHint: 'Scan on a phone over the same Wi-Fi or open this address:',
-  openOnWifiHint: 'Both devices must be connected to the same local Wi-Fi.',
+  scanQrHintPublic: 'Share this link or QR — works from any network:',
+  openOnWifiHint: 'Works over local Wi-Fi or online via public tunnel (ngrok).',
   roomCodeLabel: 'Room code',
-  lanErrorConnect: 'Could not reach the local game server.',
+  lanErrorConnect: 'Could not reach the game server.',
   lanErrorRoomNotFound: 'No room found with that code.',
   lanErrorRoomFull: 'That room already has two players.',
   lanErrorGeneric: 'Network error. Please try again.',
   opponentDisconnected: 'Opponent disconnected from the room.',
+  reconnectingNotice: 'Reconnecting to room…',
+  peerReconnectingNotice: 'Opponent is reconnecting…',
   placementTitle: (playerLabel) => `Deploy matrix: ${playerLabel}`,
   placementHint: 'Drag onto the grid or click to place. Rotate with R, right-click, or click a placed module.',
   rotateAction: 'Rotate (R)',
@@ -236,6 +294,27 @@ const EN: Dictionary = {
   cellsUnit: 'cells',
   ghostLock: 'Enemy targeting marker active',
   quickBattleBadge: 'Cloak active',
+  qualityLabel: 'Graphics',
+  qualityAuto: 'Auto',
+  qualityHigh: 'High',
+  qualityMedium: 'Med',
+  settingsLabel: 'Settings',
+  languageLabel: 'Language',
+  soundLabel: 'Audio',
+  soundOn: 'On',
+  soundOff: 'Off',
+  fleetDetailsHint: 'Show fleet details',
+  echoScanShort: 'ECHO SCAN',
+  ricochetShort: 'RICOCHET',
+  zoomInLabel: 'Zoom in',
+  zoomOutLabel: 'Zoom out',
+  zoomResetLabel: 'Reset zoom',
+  popupHit: 'HIT!',
+  popupChain: (combo) => `${combo}× CHAIN!`,
+  popupShattered: 'SHATTERED!',
+  popupVoid: 'VOID',
+  popupScan: (label) => `SCAN ${label}`,
+  popupRicochet: 'RICOCHET!',
   resonatorRole: {
     titan: 'Core reactor',
     prism: 'Optical relay',
@@ -248,12 +327,20 @@ export const DICTIONARIES: Record<Locale, Dictionary> = { uk: UK, en: EN };
 
 export function detectInitialLocale(): Locale {
   if (typeof window === 'undefined') return 'uk';
-  const stored = window.localStorage.getItem('prism-strike:locale');
-  if (stored === 'uk' || stored === 'en') return stored;
+  try {
+    const stored = window.localStorage.getItem('prism-strike:locale');
+    if (stored === 'uk' || stored === 'en') return stored;
+  } catch {
+    // Ignore storage access errors
+  }
   return 'uk';
 }
 
 export function saveLocale(locale: Locale): void {
   if (typeof window === 'undefined') return;
-  window.localStorage.setItem('prism-strike:locale', locale);
+  try {
+    window.localStorage.setItem('prism-strike:locale', locale);
+  } catch {
+    // Ignore storage access errors
+  }
 }

@@ -249,6 +249,77 @@ input:focus-visible {
   stroke-linejoin: round;
 }
 
+.icon-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.lang-pill {
+  gap: 4px;
+  padding: 0 10px;
+}
+
+.lang-pill__item {
+  color: var(--ice-muted);
+  font-weight: 700;
+  transition: color 140ms ease;
+}
+
+.lang-pill__item.is-active {
+  color: var(--cyan-aegis);
+  text-shadow: 0 0 10px rgba(46, 242, 255, 0.55);
+}
+
+.lang-pill__sep {
+  opacity: 0.35;
+  font-weight: 500;
+}
+
+.quality-btn {
+  gap: 5px;
+  padding: 0 10px;
+}
+
+.quality-btn__tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--solar-spark);
+  opacity: 0.9;
+}
+
+.quality-btn__val {
+  font-size: 12px;
+}
+
+.zoom-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.zoom-btn {
+  min-width: 30px;
+  padding: 0 7px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.zoom-btn--val {
+  min-width: 44px;
+  font-size: 11.5px;
+  color: var(--ice-muted);
+}
+
+.reconnect-chip {
+  padding: 3px 11px;
+  background: rgba(255, 214, 68, 0.16);
+  border: 1px solid var(--solar-spark);
+  clip-path: var(--chamfer-sm);
+  color: var(--solar-spark);
+  font-size: 12px;
+  font-weight: 700;
+}
+
 /* ---------- Top Battle / Match Bar ---------- */
 .top-bar {
   display: grid;
@@ -1026,6 +1097,33 @@ input:focus-visible {
 
   .stats-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .utility-bar {
+    gap: 5px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .icon-btn {
+    height: 32px;
+    min-width: 32px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .quality-btn__tag {
+    display: none;
+  }
+
+  .zoom-btn {
+    min-width: 26px;
+    padding: 0 5px;
+  }
+
+  .zoom-btn--val {
+    min-width: 38px;
+    font-size: 11px;
   }
 }
 

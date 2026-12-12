@@ -11,6 +11,12 @@ import {
   type ShotMark,
 } from '../game/engine.mjs';
 import { BoardView, type BoardSide, type TargetTool } from './board-view';
+import {
+  CameraRig,
+  ZOOM_STEP,
+  type CameraFocusMode,
+  type TurnFocusSide,
+} from './camera-rig';
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
 import { createPostFxRig, type PostFxRig } from './post-fx';
 import {
@@ -24,7 +30,7 @@ import { TILE_STEP } from './resonator-meshes';
 import { createTechSurfaceMaps, type TechSurfaceMaps } from './textures';
 import { ArenaVfx, type PopupTone } from './vfx';
 
-export type CameraFocusMode = 'lobby' | 'placement' | 'battle' | 'quick-battle' | 'victory';
+export type { CameraFocusMode, TurnFocusSide };
 
 export interface ArenaCallbacks {
   onCellHover: (side: BoardSide | null, coord: GridCoord | null) => void;
@@ -32,12 +38,14 @@ export interface ArenaCallbacks {
   onCellRightClick: (side: BoardSide, coord: GridCoord) => void;
   onPlacementDragStart: (coord: GridCoord) => boolean;
   onPlacementDragEnd: (coord: GridCoord | null) => void;
+  onZoomChange?: (zoom: number) => void;
 }
 
 export class ArenaScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly cameraRig: CameraRig;
   private postFx: PostFxRig;
   private readonly environment: ArenaEnvironment;
   private readonly techMaps: TechSurfaceMaps;
@@ -50,21 +58,24 @@ export class ArenaScene {
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
-  private readonly parallaxTarget = new THREE.Vector2();
-  private readonly parallaxCurrent = new THREE.Vector2();
-  private readonly camPosCurrent = new THREE.Vector3(0, 22, 24);
-  private readonly camLookCurrent = new THREE.Vector3(0, 0, 0);
+  private readonly scratchSelfTarget = new THREE.Vector3();
+  private readonly scratchEnemyTarget = new THREE.Vector3();
 
   private width: number;
   private height: number;
-  private focusMode: CameraFocusMode = 'lobby';
   private reducedMotion = false;
   private rafId = 0;
+  private contextLost = false;
   private lastTime = 0;
   private simTime = 0;
   private hitStopRemaining = 0;
-  private shakeIntensity = 0;
   private lastHoveredKey = '';
+
+  // Single-pointer & 2-finger pinch tracking
+  private readonly activePointers = new Map<number, { x: number; y: number }>();
+  private pinchStartDist: number | null = null;
+  private pinchStartZoom = 1;
+  private isPinching = false;
 
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerDownSide: BoardSide | null = null;
@@ -74,13 +85,19 @@ export class ArenaScene {
   private latestHoverSide: BoardSide | null = null;
   private latestHoverCoord: GridCoord | null = null;
 
+  private readonly resizeObserver: ResizeObserver | null;
   private readonly handleResizeBound: () => void;
+  private readonly handleVisibilityBound: () => void;
   private readonly handlePointerMoveBound: (e: PointerEvent) => void;
   private readonly handlePointerDownBound: (e: PointerEvent) => void;
   private readonly handlePointerUpBound: (e: PointerEvent) => void;
+  private readonly handlePointerCancelBound: (e: PointerEvent) => void;
   private readonly handlePointerLeaveBound: () => void;
+  private readonly handleWheelBound: (e: WheelEvent) => void;
   private readonly handleContextMenuBound: (e: MouseEvent) => void;
   private readonly handleOrientationBound: (e: DeviceOrientationEvent) => void;
+  private readonly handleContextLostBound: (e: Event) => void;
+  private readonly handleContextRestoredBound: () => void;
 
   constructor(
     private readonly container: HTMLElement,
@@ -88,8 +105,9 @@ export class ArenaScene {
     private readonly callbacks: ArenaCallbacks,
     captions: { self: string; enemy: string },
   ) {
-    this.width = Math.max(1, container.clientWidth);
-    this.height = Math.max(1, container.clientHeight);
+    const initialSize = this.measureContainer();
+    this.width = initialSize.w;
+    this.height = initialSize.h;
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
     this.qualityPreset = loadQualityPreset();
@@ -100,6 +118,7 @@ export class ArenaScene {
     this.scene.fog = new THREE.FogExp2(0x060914, 0.0135);
 
     this.camera = new THREE.PerspectiveCamera(36, this.width / this.height, 0.5, 160);
+    this.cameraRig = new CameraRig(this.width, this.height, 36);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -153,101 +172,113 @@ export class ArenaScene {
       this.qualityProfile,
     );
 
-    const { pos, look } = this.computeDesiredCamera();
-    this.camPosCurrent.copy(pos);
-    this.camLookCurrent.copy(look);
-    this.camera.position.copy(pos);
-    this.camera.lookAt(look);
+    this.cameraRig.snapToDesired();
+    this.camera.position.copy(this.cameraRig.posCurrent);
+    this.camera.lookAt(this.cameraRig.lookCurrent);
 
     this.showLobbyShowcase();
 
     this.handleResizeBound = this.onResize.bind(this);
+    this.handleVisibilityBound = this.onVisibilityOrPageShow.bind(this);
     this.handlePointerMoveBound = this.onPointerMove.bind(this);
     this.handlePointerDownBound = this.onPointerDown.bind(this);
     this.handlePointerUpBound = this.onPointerUp.bind(this);
+    this.handlePointerCancelBound = this.onPointerCancel.bind(this);
     this.handlePointerLeaveBound = this.onPointerLeave.bind(this);
+    this.handleWheelBound = this.onWheel.bind(this);
     this.handleContextMenuBound = this.onContextMenu.bind(this);
     this.handleOrientationBound = this.onDeviceOrientation.bind(this);
+    this.handleContextLostBound = this.onContextLost.bind(this);
+    this.handleContextRestoredBound = this.onContextRestored.bind(this);
 
     const dom = this.renderer.domElement;
     window.addEventListener('resize', this.handleResizeBound);
+    window.addEventListener('orientationchange', this.handleResizeBound);
+    window.addEventListener('pageshow', this.handleVisibilityBound);
+    document.addEventListener('visibilitychange', this.handleVisibilityBound);
+    window.visualViewport?.addEventListener('resize', this.handleResizeBound);
+    window.visualViewport?.addEventListener('scroll', this.handleResizeBound);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.onResize());
+      this.resizeObserver.observe(this.container);
+    } else {
+      this.resizeObserver = null;
+    }
+
     window.addEventListener('pointermove', this.handlePointerMoveBound);
     window.addEventListener('pointerup', this.handlePointerUpBound);
+    window.addEventListener('pointercancel', this.handlePointerCancelBound);
     window.addEventListener('deviceorientation', this.handleOrientationBound);
     dom.addEventListener('pointerdown', this.handlePointerDownBound);
     dom.addEventListener('pointerleave', this.handlePointerLeaveBound);
+    dom.addEventListener('wheel', this.handleWheelBound, { passive: false });
     dom.addEventListener('contextmenu', this.handleContextMenuBound);
+    dom.addEventListener('webglcontextlost', this.handleContextLostBound, false);
+    dom.addEventListener('webglcontextrestored', this.handleContextRestoredBound, false);
+
+    // Ensure late layout settle on iOS Safari doesn't leave stale dimensions
+    requestAnimationFrame(() => this.onResize());
 
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this.tick);
   }
 
-  private isPortrait(): boolean {
-    return this.width / this.height < 1.02;
+  private measureContainer(): { w: number; h: number } {
+    const rect = this.container.getBoundingClientRect();
+    const vv = window.visualViewport;
+    const rawW = rect.width || this.container.clientWidth || vv?.width || window.innerWidth || 1;
+    const rawH = rect.height || this.container.clientHeight || vv?.height || window.innerHeight || 1;
+    return {
+      w: Math.max(1, Math.round(rawW)),
+      h: Math.max(1, Math.round(rawH)),
+    };
   }
 
   private layoutBoards(instant = false): void {
-    const portrait = this.isPortrait();
-    const selfTarget = portrait ? new THREE.Vector3(0, 0, 7.1) : new THREE.Vector3(-7.05, 0, 0.5);
-    const enemyTarget = portrait ? new THREE.Vector3(0, 0, -7.1) : new THREE.Vector3(7.05, 0, -0.5);
+    this.cameraRig.getBoardTargets(this.scratchSelfTarget, this.scratchEnemyTarget);
     if (instant) {
-      this.selfBoard.group.position.copy(selfTarget);
-      this.enemyBoard.group.position.copy(enemyTarget);
+      this.selfBoard.group.position.copy(this.scratchSelfTarget);
+      this.enemyBoard.group.position.copy(this.scratchEnemyTarget);
     } else {
-      this.selfBoard.group.position.lerp(selfTarget, 0.14);
-      this.enemyBoard.group.position.lerp(enemyTarget, 0.14);
+      this.selfBoard.group.position.lerp(this.scratchSelfTarget, 0.14);
+      this.enemyBoard.group.position.lerp(this.scratchEnemyTarget, 0.14);
     }
-  }
-
-  private computeDesiredCamera(): { pos: THREE.Vector3; look: THREE.Vector3 } {
-    const aspect = Math.max(0.45, this.width / this.height);
-    const portrait = this.isPortrait();
-    const selfCenter = portrait ? new THREE.Vector3(0, 0, 7.1) : new THREE.Vector3(-7.05, 0, 0.5);
-    const enemyCenter = portrait ? new THREE.Vector3(0, 0, -7.1) : new THREE.Vector3(7.05, 0, -0.5);
-
-    // Helper computing distance for a desired bounding width/depth at ~42.5 deg camera pitch
-    const fitSpan = (worldW: number, worldD: number, look: THREE.Vector3, extraLift = 0) => {
-      const vFov = THREE.MathUtils.degToRad(this.camera.fov);
-      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
-      const distW = worldW / (2 * Math.tan(hFov / 2));
-      const distH = worldD / (2 * Math.tan(vFov / 2));
-      const dist = Math.max(distW, distH);
-      const pitch = THREE.MathUtils.degToRad(42.5);
-      const y = Math.sin(pitch) * dist + extraLift;
-      const z = Math.cos(pitch) * dist;
-      return {
-        pos: new THREE.Vector3(look.x, y, look.z + z),
-        look,
-      };
-    };
-
-    if (this.focusMode === 'placement') {
-      const look = selfCenter.clone().add(new THREE.Vector3(0, 0, portrait ? 1.35 : 0.9));
-      return fitSpan(15.6, 13.4, look, -0.1);
-    }
-
-    if (this.focusMode === 'quick-battle') {
-      const look = enemyCenter.clone().add(new THREE.Vector3(0, 0, 0.45));
-      return fitSpan(15.2, 12.8, look, 0);
-    }
-
-    if (this.focusMode === 'lobby') {
-      if (portrait) {
-        return fitSpan(15.8, 22.0, new THREE.Vector3(0, 0, -0.8), 0.5);
-      }
-      const look = new THREE.Vector3(-4.95, -0.15, 0.35);
-      return fitSpan(33.2, 16.4, look, -0.8);
-    }
-
-    // Standard side-by-side (desktop) or stacked (portrait / square) battle & victory
-    if (portrait) {
-      return fitSpan(15.4, 26.2, new THREE.Vector3(0, 0, 0.75), 0.5);
-    }
-    return fitSpan(31.2, 15.2, new THREE.Vector3(-0.15, 0, 0.35), 0);
   }
 
   setFocusMode(mode: CameraFocusMode): void {
-    this.focusMode = mode;
+    const prevZoom = this.cameraRig.getTargetZoom();
+    this.cameraRig.setFocusMode(mode);
+    const nextZoom = this.cameraRig.getTargetZoom();
+    if (nextZoom !== prevZoom) {
+      this.callbacks.onZoomChange?.(nextZoom);
+    }
+  }
+
+  setTurnFocus(side: TurnFocusSide): void {
+    this.cameraRig.setTurnFocus(side);
+  }
+
+  getZoom(): number {
+    return this.cameraRig.getTargetZoom();
+  }
+
+  zoomIn(): number {
+    const next = this.cameraRig.adjustZoom(ZOOM_STEP);
+    this.callbacks.onZoomChange?.(next);
+    return next;
+  }
+
+  zoomOut(): number {
+    const next = this.cameraRig.adjustZoom(-ZOOM_STEP);
+    this.callbacks.onZoomChange?.(next);
+    return next;
+  }
+
+  resetZoom(): number {
+    const next = this.cameraRig.resetZoom();
+    this.callbacks.onZoomChange?.(next);
+    return next;
   }
 
   getQualityPreset(): QualityPreset {
@@ -360,6 +391,9 @@ export class ArenaScene {
     this.enemyBoard.syncShots(params.enemyShots, imm);
     this.enemyBoard.syncScans(params.enemyScans);
     this.enemyBoard.setActiveEmphasis(params.isSelfTurn);
+
+    // Smoothly shift camera toward the active board (enemy when attacking, self when defending)
+    this.cameraRig.setTurnFocus(params.isSelfTurn ? 'enemy' : 'self');
   }
 
   setPlacementPreview(
@@ -405,6 +439,7 @@ export class ArenaScene {
     onImpact: () => void;
     originCell?: GridCoord;
   }): void {
+    this.cameraRig.setTurnFocus(params.targetSide);
     const sourceBoard = params.targetSide === 'enemy' ? this.selfBoard : this.enemyBoard;
     const targetBoard = params.targetSide === 'enemy' ? this.enemyBoard : this.selfBoard;
     const origin = params.originCell
@@ -459,10 +494,9 @@ export class ArenaScene {
     );
 
     if (!this.reducedMotion) {
-      this.shakeIntensity = Math.max(this.shakeIntensity, isShatter ? 0.56 : 0.24);
+      this.cameraRig.addShake(isShatter ? 0.56 : 0.24);
       this.postFx.spikeAberration(isShatter ? 0.016 : 0.0085);
       if (isShatter) {
-        // 45ms heavy kinetic hit-stop micro-freeze on full module destruction
         this.hitStopRemaining = 0.045;
       }
     }
@@ -477,7 +511,7 @@ export class ArenaScene {
     this.vfx.spawnComicPopup(world, params.popupText, params.popupTone);
   }
 
-  playScanFx(targetSide: BoardSide, scan: EchoScanEntry): void {
+  playScanFx(targetSide: BoardSide, scan: EchoScanEntry, popupText?: string): void {
     const board = targetSide === 'enemy' ? this.enemyBoard : this.selfBoard;
     const world = board.worldPointForCell(scan.row, scan.col, 0.25);
     world.x += TILE_STEP / 2;
@@ -488,7 +522,7 @@ export class ArenaScene {
         board.bounceCell(scan.row + dr, scan.col + dc, 3.8, scan.count > 0 ? 0xffd644 : 0x2ef2ff);
       }
     }
-    this.vfx.spawnComicPopup(world, `SCAN ${scan.label}`, 'scan');
+    this.vfx.spawnComicPopup(world, popupText ?? `SCAN ${scan.label}`, 'scan');
   }
 
   private raycastBoards(clientX: number, clientY: number): { side: BoardSide; coord: GridCoord } | null {
@@ -509,12 +543,45 @@ export class ArenaScene {
     return { side, coord };
   }
 
+  private pinchDistance(): number | null {
+    if (this.activePointers.size < 2) return null;
+    const iter = this.activePointers.values();
+    const a = iter.next().value;
+    const b = iter.next().value;
+    if (!a || !b) return null;
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  private cancelSinglePointerAction(): void {
+    if (this.isDraggingPlacement || this.externalDragging) {
+      this.isDraggingPlacement = false;
+      this.externalDragging = false;
+      this.callbacks.onPlacementDragEnd(null);
+    }
+    this.pointerDownPos = null;
+    this.pointerDownSide = null;
+    this.pointerDownCoord = null;
+  }
+
   private onPointerMove(e: PointerEvent): void {
+    if (this.activePointers.has(e.pointerId)) {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.isPinching && this.pinchStartDist !== null) {
+        const currentDist = this.pinchDistance();
+        if (currentDist && this.pinchStartDist > 8) {
+          const ratio = currentDist / this.pinchStartDist;
+          const next = this.cameraRig.setZoom(this.pinchStartZoom * ratio);
+          this.callbacks.onZoomChange?.(next);
+        }
+        return;
+      }
+    }
+
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
       const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-      this.parallaxTarget.set(THREE.MathUtils.clamp(nx, -1, 1), THREE.MathUtils.clamp(ny, -1, 1));
+      this.cameraRig.setParallaxTarget(nx, ny);
     }
 
     const overCanvas = e.target === this.renderer.domElement || this.isDraggingPlacement;
@@ -552,6 +619,17 @@ export class ArenaScene {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activePointers.size >= 2) {
+        this.isPinching = true;
+        this.pinchStartDist = this.pinchDistance();
+        this.pinchStartZoom = this.cameraRig.getTargetZoom();
+        this.cancelSinglePointerAction();
+        return;
+      }
+    }
+
     if (e.button !== 0) return;
     const hit = this.raycastBoards(e.clientX, e.clientY);
     if (!hit) return;
@@ -563,6 +641,19 @@ export class ArenaScene {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    if (this.activePointers.has(e.pointerId)) {
+      this.activePointers.delete(e.pointerId);
+      if (this.isPinching) {
+        if (this.activePointers.size < 2) {
+          this.pinchStartDist = null;
+          if (this.activePointers.size === 0) {
+            this.isPinching = false;
+          }
+        }
+        return;
+      }
+    }
+
     if (this.isDraggingPlacement) {
       const hit = this.raycastBoards(e.clientX, e.clientY);
       const dropCoord = hit?.side === 'self' ? hit.coord : null;
@@ -591,12 +682,29 @@ export class ArenaScene {
     this.pointerDownCoord = null;
   }
 
+  private onPointerCancel(e: PointerEvent): void {
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size === 0) {
+      this.isPinching = false;
+      this.pinchStartDist = null;
+    }
+    this.cancelSinglePointerAction();
+  }
+
   private onPointerLeave(): void {
     if (this.isDraggingPlacement) return;
     this.lastHoveredKey = '';
     this.latestHoverSide = null;
     this.latestHoverCoord = null;
     this.callbacks.onCellHover(null, null);
+  }
+
+  private onWheel(e: WheelEvent): void {
+    if (!this.cameraRig.canZoom()) return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.08 : -0.08;
+    const next = this.cameraRig.adjustZoom(step);
+    this.callbacks.onZoomChange?.(next);
   }
 
   private onContextMenu(e: MouseEvent): void {
@@ -613,21 +721,75 @@ export class ArenaScene {
     if (e.gamma === null || e.beta === null) return;
     const gx = THREE.MathUtils.clamp(e.gamma / 28, -1, 1);
     const by = THREE.MathUtils.clamp((e.beta - 42) / 28, -1, 1);
-    this.parallaxTarget.set(gx, by);
+    this.cameraRig.setParallaxTarget(gx, by);
   }
 
   private onResize(): void {
-    this.width = Math.max(1, this.container.clientWidth);
-    this.height = Math.max(1, this.container.clientHeight);
+    const { w, h } = this.measureContainer();
+    if (!this.cameraRig.setViewport(w, h)) return;
+    this.width = w;
+    this.height = h;
     const pr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height);
     this.postFx.resize(this.width, this.height, pr);
+
+    // Prevent iOS Safari virtual keyboard from leaving the page scrolled off the fixed stage
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0);
+    }
+  }
+
+  private onVisibilityOrPageShow(): void {
+    if (document.visibilityState === 'visible') {
+      this.onResize();
+      this.lastTime = performance.now();
+      if (!this.contextLost && this.rafId === 0) {
+        this.rafId = requestAnimationFrame(this.tick);
+      }
+    }
+  }
+
+  private onContextLost(e: Event): void {
+    e.preventDefault();
+    this.contextLost = true;
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
+  private onContextRestored(): void {
+    this.contextLost = false;
+    const { w, h } = this.measureContainer();
+    this.width = w;
+    this.height = h;
+    const pr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
+    this.environment.rebuildEnvMap(this.renderer);
+    this.postFx.dispose();
+    this.postFx = createPostFxRig(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.width,
+      this.height,
+      pr,
+      this.qualityProfile,
+    );
+    this.onResize();
+    this.lastTime = performance.now();
+    if (this.rafId === 0) {
+      this.rafId = requestAnimationFrame(this.tick);
+    }
   }
 
   private tick = (now: number): void => {
+    if (this.contextLost) {
+      this.rafId = 0;
+      return;
+    }
     this.rafId = requestAnimationFrame(this.tick);
     const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
@@ -640,43 +802,14 @@ export class ArenaScene {
 
     this.simTime += rawDt;
     this.layoutBoards(false);
+    this.cameraRig.update(this.camera, this.simTime, rawDt, this.reducedMotion);
 
-    const desired = this.computeDesiredCamera();
-    const parallaxStrength = this.reducedMotion ? 0 : this.focusMode === 'lobby' ? 1.15 : 0.72;
-    this.parallaxCurrent.lerp(this.parallaxTarget, Math.min(1, rawDt * 4.2));
-    desired.pos.x += this.parallaxCurrent.x * parallaxStrength * 1.45;
-    desired.pos.y -= this.parallaxCurrent.y * parallaxStrength * 0.55;
-    desired.pos.z += this.parallaxCurrent.y * parallaxStrength * 0.75;
-
-    if (this.focusMode === 'lobby' && !this.reducedMotion) {
-      desired.pos.x += Math.sin(this.simTime * 0.34) * 0.65;
-      desired.pos.z += Math.cos(this.simTime * 0.27) * 0.45;
-    }
-
-    const follow = Math.min(1, rawDt * 5.2);
-    this.camPosCurrent.lerp(desired.pos, follow);
-    this.camLookCurrent.lerp(desired.look, follow);
-
-    let shakeX = 0;
-    let shakeY = 0;
-    let shakeZ = 0;
-    if (this.shakeIntensity > 0.004) {
-      this.shakeIntensity *= Math.pow(0.015, rawDt);
-      shakeX = (Math.random() - 0.5) * this.shakeIntensity * 1.6;
-      shakeY = (Math.random() - 0.5) * this.shakeIntensity * 1.1;
-      shakeZ = (Math.random() - 0.5) * this.shakeIntensity * 1.2;
-    } else {
-      this.shakeIntensity = 0;
-    }
-
-    this.camera.position.set(
-      this.camPosCurrent.x + shakeX,
-      this.camPosCurrent.y + shakeY,
-      this.camPosCurrent.z + shakeZ,
+    this.environment.update(
+      this.simTime,
+      this.selfBoard.group.position,
+      this.enemyBoard.group.position,
+      this.reducedMotion,
     );
-    this.camera.lookAt(this.camLookCurrent);
-
-    this.environment.update(this.simTime, this.selfBoard.group.position, this.enemyBoard.group.position, this.reducedMotion);
     this.selfBoard.update(this.simTime, rawDt, this.reducedMotion);
     this.enemyBoard.update(this.simTime, rawDt, this.reducedMotion);
     this.vfx.update(rawDt, this.camera, this.width, this.height);
@@ -686,15 +819,28 @@ export class ArenaScene {
   };
 
   dispose(): void {
-    cancelAnimationFrame(this.rafId);
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    this.resizeObserver?.disconnect();
     window.removeEventListener('resize', this.handleResizeBound);
+    window.removeEventListener('orientationchange', this.handleResizeBound);
+    window.removeEventListener('pageshow', this.handleVisibilityBound);
+    document.removeEventListener('visibilitychange', this.handleVisibilityBound);
+    window.visualViewport?.removeEventListener('resize', this.handleResizeBound);
+    window.visualViewport?.removeEventListener('scroll', this.handleResizeBound);
     window.removeEventListener('pointermove', this.handlePointerMoveBound);
     window.removeEventListener('pointerup', this.handlePointerUpBound);
+    window.removeEventListener('pointercancel', this.handlePointerCancelBound);
     window.removeEventListener('deviceorientation', this.handleOrientationBound);
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDownBound);
     dom.removeEventListener('pointerleave', this.handlePointerLeaveBound);
+    dom.removeEventListener('wheel', this.handleWheelBound);
     dom.removeEventListener('contextmenu', this.handleContextMenuBound);
+    dom.removeEventListener('webglcontextlost', this.handleContextLostBound);
+    dom.removeEventListener('webglcontextrestored', this.handleContextRestoredBound);
     this.selfBoard.dispose();
     this.enemyBoard.dispose();
     this.techMaps.dispose();

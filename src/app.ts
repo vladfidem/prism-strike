@@ -22,7 +22,7 @@ import { DICTIONARIES, detectInitialLocale, saveLocale, type Locale } from './i1
 import { LanClient, fetchLanInvite, type LanInviteInfo, type LanServerEvent } from './net/lan-client';
 import { ArenaScene } from './scene/arena-scene';
 import type { BoardSide, TargetTool } from './scene/board-view';
-import { nextQualityPreset } from './scene/quality';
+import type { QualityPreset } from './scene/quality';
 import { HudView, type ScreenKind } from './ui/hud';
 import { copyTextToClipboard } from './utils/clipboard';
 
@@ -40,6 +40,8 @@ export class PrismStrikeApp {
   private overdriveEnabled = true;
   private quickBattle = false;
   private zoomLevel = 1.0;
+  private settingsOpen = false;
+  private fleetPopoverSide: BoardSide | null = null;
 
   // Local match state (ai & hotseat)
   private localMatch: MatchState | null = null;
@@ -121,7 +123,24 @@ export class PrismStrikeApp {
 
     this.hud = new HudView(hudEl, {
       onToggleLocale: () => this.toggleLocale(),
-      onCycleQuality: () => this.cycleQuality(),
+      onSetLocale: (locale) => this.setLocale(locale),
+      onSetQuality: (preset) => this.setQuality(preset),
+      onToggleSettings: () => {
+        this.settingsOpen = !this.settingsOpen;
+        if (this.settingsOpen) this.fleetPopoverSide = null;
+        this.renderHud();
+      },
+      onToggleFleetPopover: (side) => {
+        this.fleetPopoverSide = this.fleetPopoverSide === side ? null : side;
+        if (this.fleetPopoverSide) this.settingsOpen = false;
+        this.renderHud();
+      },
+      onClosePopovers: () => {
+        if (!this.settingsOpen && this.fleetPopoverSide === null) return;
+        this.settingsOpen = false;
+        this.fleetPopoverSide = null;
+        this.renderHud();
+      },
       onZoomIn: () => {
         this.zoomLevel = this.arena.zoomIn();
         this.renderHud();
@@ -180,6 +199,9 @@ export class PrismStrikeApp {
 
     window.addEventListener('pointerdown', this.unlockAudioOnce, { passive: true });
     window.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('gesturestart', this.preventBrowserZoom, { passive: false });
+    document.addEventListener('gesturechange', this.preventBrowserZoom, { passive: false });
+    document.addEventListener('dblclick', this.preventBrowserZoom, { passive: false });
 
     this.renderHud();
 
@@ -197,9 +219,21 @@ export class PrismStrikeApp {
     this.sound.unlock();
   };
 
+  private preventBrowserZoom = (e: Event): void => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    e.preventDefault();
+  };
+
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     this.sound.unlock();
+
+    if (e.code === 'Escape' && (this.settingsOpen || this.fleetPopoverSide !== null)) {
+      this.settingsOpen = false;
+      this.fleetPopoverSide = null;
+      this.renderHud();
+      return;
+    }
 
     if (this.screen === 'placement' && (e.code === 'KeyR' || e.code === 'Space')) {
       e.preventDefault();
@@ -239,7 +273,12 @@ export class PrismStrikeApp {
   }
 
   private toggleLocale(): void {
-    this.locale = this.locale === 'uk' ? 'en' : 'uk';
+    this.setLocale(this.locale === 'uk' ? 'en' : 'uk');
+  }
+
+  private setLocale(next: Locale): void {
+    if (next === this.locale) return;
+    this.locale = next;
     saveLocale(this.locale);
     document.documentElement.lang = this.locale;
     const t = DICTIONARIES[this.locale];
@@ -248,9 +287,8 @@ export class PrismStrikeApp {
     this.renderHud();
   }
 
-  private cycleQuality(): void {
-    const next = nextQualityPreset(this.arena.getQualityPreset());
-    this.arena.setQualityPreset(next);
+  private setQuality(preset: QualityPreset): void {
+    this.arena.setQualityPreset(preset);
     this.renderHud();
   }
 
@@ -273,6 +311,8 @@ export class PrismStrikeApp {
     this.peerReconnecting = false;
     this.ghostActive = false;
     this.activeTool = 'fire';
+    this.settingsOpen = false;
+    this.fleetPopoverSide = null;
     this.screen = 'lobby';
     this.sound.setPulseState(false, 0);
     this.arena.setOpponentGhostCursor(null);
@@ -839,6 +879,8 @@ export class PrismStrikeApp {
       locale: this.locale,
       muted: this.sound.isMuted(),
       qualityPreset: this.arena.getQualityPreset(),
+      settingsOpen: this.settingsOpen,
+      fleetPopoverSide: this.fleetPopoverSide,
       zoom: this.zoomLevel,
       mode: this.mode,
       overdriveEnabled: this.overdriveEnabled,
@@ -879,5 +921,8 @@ export class PrismStrikeApp {
     this.arena.dispose();
     window.removeEventListener('pointerdown', this.unlockAudioOnce);
     window.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('gesturestart', this.preventBrowserZoom);
+    document.removeEventListener('gesturechange', this.preventBrowserZoom);
+    document.removeEventListener('dblclick', this.preventBrowserZoom);
   }
 }

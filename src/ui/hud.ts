@@ -7,7 +7,7 @@ import type {
 } from '../game/engine.mjs';
 import { DICTIONARIES, type Locale } from '../i18n';
 import type { LanInviteInfo } from '../net/lan-client';
-import type { TargetTool } from '../scene/board-view';
+import type { BoardSide, TargetTool } from '../scene/board-view';
 import type { QualityPreset } from '../scene/quality';
 import {
   renderBattleScreen,
@@ -26,6 +26,8 @@ export interface HudSnapshot {
   locale: Locale;
   muted: boolean;
   qualityPreset: QualityPreset;
+  settingsOpen: boolean;
+  fleetPopoverSide: BoardSide | null;
   zoom: number;
   mode: GameMode;
   overdriveEnabled: boolean;
@@ -59,7 +61,11 @@ export interface HudSnapshot {
 
 export interface HudActions {
   onToggleLocale: () => void;
-  onCycleQuality: () => void;
+  onSetLocale: (locale: Locale) => void;
+  onSetQuality: (preset: QualityPreset) => void;
+  onToggleSettings: () => void;
+  onToggleFleetPopover: (side: BoardSide) => void;
+  onClosePopovers: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomReset: () => void;
@@ -96,6 +102,7 @@ export class HudView {
     this.root.addEventListener('input', this.onInput);
     this.root.addEventListener('submit', this.onSubmit);
     this.root.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointerdown', this.onWindowPointerDown);
   }
 
   render(snap: HudSnapshot): void {
@@ -109,7 +116,7 @@ export class HudView {
     if (snap.screen === 'lobby' || snap.screen === 'lan-setup' || snap.screen === 'lan-waiting') {
       this.root.innerHTML = `
         <header class="top-bar top-bar--lobby">
-          ${renderUtilities(snap, t, false, false)}
+          ${renderUtilities(snap, t, { includeLeave: false, includeZoomInline: false, showDirectLang: true })}
         </header>
         <main class="lobby-wrap hud-interactive">
           <h1 class="brand-title">PRISM STRIKE</h1>
@@ -143,11 +150,32 @@ export class HudView {
     this.root.innerHTML = renderBattleScreen(snap, t);
   }
 
+  private onWindowPointerDown = (e: PointerEvent): void => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('.settings-anchor, .status-anchor')) return;
+    this.actions.onClosePopovers();
+  };
+
   private onClick = (e: MouseEvent): void => {
     const target = e.target;
     if (!(target instanceof Element)) return;
-    const btn = target.closest<HTMLElement>('[data-action], [data-blueprint], [data-tool]');
+    const btn = target.closest<HTMLElement>(
+      '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality]',
+    );
     if (!btn) return;
+
+    const setLocale = btn.dataset.setLocale as Locale | undefined;
+    if (setLocale === 'uk' || setLocale === 'en') {
+      this.actions.onSetLocale(setLocale);
+      return;
+    }
+
+    const setQuality = btn.dataset.setQuality as QualityPreset | undefined;
+    if (setQuality === 'auto' || setQuality === 'high' || setQuality === 'medium') {
+      this.actions.onSetQuality(setQuality);
+      return;
+    }
 
     const action = btn.dataset.action;
     if (action) {
@@ -155,9 +183,16 @@ export class HudView {
         case 'toggle-locale':
           this.actions.onToggleLocale();
           break;
-        case 'cycle-quality':
-          this.actions.onCycleQuality();
+        case 'toggle-settings':
+          this.actions.onToggleSettings();
           break;
+        case 'toggle-fleet-popover': {
+          const side = btn.dataset.side as BoardSide | undefined;
+          if (side === 'self' || side === 'enemy') {
+            this.actions.onToggleFleetPopover(side);
+          }
+          break;
+        }
         case 'zoom-in':
           this.actions.onZoomIn();
           break;
@@ -274,5 +309,6 @@ export class HudView {
     this.root.removeEventListener('input', this.onInput);
     this.root.removeEventListener('submit', this.onSubmit);
     this.root.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointerdown', this.onWindowPointerDown);
   }
 }

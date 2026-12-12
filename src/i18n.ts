@@ -84,6 +84,14 @@ export interface Dictionary {
   qualityAuto: string;
   qualityHigh: string;
   qualityMedium: string;
+  settingsLabel: string;
+  languageLabel: string;
+  soundLabel: string;
+  soundOn: string;
+  soundOff: string;
+  fleetDetailsHint: string;
+  echoScanShort: string;
+  ricochetShort: string;
   zoomInLabel: string;
   zoomOutLabel: string;
   zoomResetLabel: string;
@@ -181,6 +189,14 @@ const UK: Dictionary = {
   qualityAuto: 'Авто',
   qualityHigh: 'Висока',
   qualityMedium: 'Середня',
+  settingsLabel: 'Налаштування',
+  languageLabel: 'Мова',
+  soundLabel: 'Звук',
+  soundOn: 'Увімкнено',
+  soundOff: 'Вимкнено',
+  fleetDetailsHint: 'Показати склад флоту',
+  echoScanShort: 'ЕХО-СКАН',
+  ricochetShort: 'РИКОШЕТ',
   zoomInLabel: 'Наблизити',
   zoomOutLabel: 'Віддалити',
   zoomResetLabel: 'Скинути масштаб',
@@ -282,6 +298,14 @@ const EN: Dictionary = {
   qualityAuto: 'Auto',
   qualityHigh: 'High',
   qualityMedium: 'Med',
+  settingsLabel: 'Settings',
+  languageLabel: 'Language',
+  soundLabel: 'Audio',
+  soundOn: 'On',
+  soundOff: 'Off',
+  fleetDetailsHint: 'Show fleet details',
+  echoScanShort: 'ECHO SCAN',
+  ricochetShort: 'RICOCHET',
   zoomInLabel: 'Zoom in',
   zoomOutLabel: 'Zoom out',
   zoomResetLabel: 'Reset zoom',

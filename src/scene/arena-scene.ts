@@ -724,7 +724,20 @@ export class ArenaScene {
     this.cameraRig.setParallaxTarget(gx, by);
   }
 
+  private syncVisualViewportVars(): void {
+    const vv = window.visualViewport;
+    const docStyle = document.documentElement.style;
+    if (vv) {
+      docStyle.setProperty('--vv-height', `${Math.round(vv.height)}px`);
+      docStyle.setProperty('--vv-top', `${Math.max(0, Math.round(vv.offsetTop))}px`);
+    } else {
+      docStyle.setProperty('--vv-height', `${window.innerHeight}px`);
+      docStyle.setProperty('--vv-top', '0px');
+    }
+  }
+
   private onResize(): void {
+    this.syncVisualViewportVars();
     const { w, h } = this.measureContainer();
     if (!this.cameraRig.setViewport(w, h)) return;
     this.width = w;

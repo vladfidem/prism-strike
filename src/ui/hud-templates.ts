@@ -17,17 +17,15 @@ export function escapeHtml(text: string): string {
     .replaceAll('"', '&quot;');
 }
 
+function gearIconSvg(): string {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+}
+
 function soundIconSvg(muted: boolean): string {
   if (muted) {
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
   }
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>`;
-}
-
-function qualityName(preset: QualityPreset, t: Dictionary): string {
-  if (preset === 'high') return t.qualityHigh;
-  if (preset === 'medium') return t.qualityMedium;
-  return t.qualityAuto;
 }
 
 function renderFleetPips(status: FleetStatusEntry[]): string {
@@ -44,12 +42,35 @@ function renderFleetPips(status: FleetStatusEntry[]): string {
     .join('');
 }
 
-export function renderZoomControls(zoom: number, t: Dictionary): string {
+function renderFleetPopoverRows(status: FleetStatusEntry[], t: Dictionary): string {
+  return status
+    .map((entry) => {
+      let units = '';
+      for (let i = 0; i < entry.total; i += 1) {
+        const alive = i < entry.remaining;
+        const cells = '<span class="pip-cell"></span>'.repeat(entry.size);
+        units += `<span class="pip-unit ${alive ? '' : 'pip-unit--dead'}">${cells}</span>`;
+      }
+      return `
+        <div class="fleet-pop-row ${entry.remaining === 0 ? 'is-depleted' : ''}">
+          <span class="fleet-pop-row__meta">
+            <strong>${escapeHtml(entry.name)}</strong>
+            <small>${escapeHtml(t.resonatorRole[entry.type])}</small>
+          </span>
+          <span class="fleet-pop-row__pips">${units}</span>
+          <span class="fleet-pop-row__qty">${entry.remaining}/${entry.total}</span>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+export function renderZoomControls(zoom: number, t: Dictionary, extraClass = ''): string {
   const canOut = zoom > MIN_ZOOM + 0.01;
   const canIn = zoom < MAX_ZOOM - 0.01;
   const zoomLabel = `${zoom.toFixed(2).replace(/0$/, '')}×`;
   return `
-    <div class="zoom-bar hud-interactive" role="group" aria-label="${escapeHtml(t.zoomResetLabel)}">
+    <div class="zoom-bar hud-interactive ${extraClass}" role="group" aria-label="${escapeHtml(t.zoomResetLabel)}">
       <button type="button" class="icon-btn zoom-btn" data-action="zoom-out" aria-label="${escapeHtml(t.zoomOutLabel)}" title="${escapeHtml(t.zoomOutLabel)}" ${canOut ? '' : 'disabled'}>−</button>
       <button type="button" class="icon-btn zoom-btn zoom-btn--val" data-action="zoom-reset" aria-label="${escapeHtml(t.zoomResetLabel)}" title="${escapeHtml(t.zoomResetLabel)}">${zoomLabel}</button>
       <button type="button" class="icon-btn zoom-btn" data-action="zoom-in" aria-label="${escapeHtml(t.zoomInLabel)}" title="${escapeHtml(t.zoomInLabel)}" ${canIn ? '' : 'disabled'}>+</button>
@@ -57,37 +78,83 @@ export function renderZoomControls(zoom: number, t: Dictionary): string {
   `;
 }
 
-export function renderUtilities(snap: HudSnapshot, t: Dictionary, includeLeave: boolean, includeZoom: boolean): string {
-  const qName = qualityName(snap.qualityPreset, t);
-  const qTitle = `${t.qualityLabel}: ${qName}`;
+function renderSettingsPopover(snap: HudSnapshot, t: Dictionary): string {
+  if (!snap.settingsOpen) return '';
+  const qualityOptions: Array<{ id: QualityPreset; label: string }> = [
+    { id: 'auto', label: t.qualityAuto },
+    { id: 'high', label: t.qualityHigh },
+    { id: 'medium', label: t.qualityMedium },
+  ];
+  return `
+    <div class="settings-popover hud-interactive" role="dialog" aria-label="${escapeHtml(t.settingsLabel)}">
+      <div class="settings-row">
+        <span class="settings-row__label">${escapeHtml(t.languageLabel)}</span>
+        <div class="seg-group">
+          <button type="button" class="seg-btn ${snap.locale === 'uk' ? 'is-active' : ''}" data-set-locale="uk">UA</button>
+          <button type="button" class="seg-btn ${snap.locale === 'en' ? 'is-active' : ''}" data-set-locale="en">EN</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <span class="settings-row__label">${escapeHtml(t.qualityLabel)}</span>
+        <div class="seg-group">
+          ${qualityOptions
+            .map(
+              (opt) =>
+                `<button type="button" class="seg-btn ${snap.qualityPreset === opt.id ? 'is-active' : ''}" data-set-quality="${opt.id}">${escapeHtml(opt.label)}</button>`,
+            )
+            .join('')}
+        </div>
+      </div>
+      <div class="settings-row">
+        <span class="settings-row__label">${escapeHtml(t.soundLabel)}</span>
+        <button type="button" class="seg-btn seg-btn--wide ${snap.muted ? '' : 'is-active'}" data-action="toggle-mute">
+          ${soundIconSvg(snap.muted)}
+          <span>${escapeHtml(snap.muted ? t.soundOff : t.soundOn)}</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderUtilities(
+  snap: HudSnapshot,
+  t: Dictionary,
+  options: { includeLeave: boolean; includeZoomInline: boolean; showDirectLang?: boolean },
+): string {
   return `
     <div class="utility-bar hud-interactive">
-      ${includeZoom ? renderZoomControls(snap.zoom, t) : ''}
-      <button
-        type="button"
-        class="icon-btn quality-btn"
-        data-action="cycle-quality"
-        aria-label="${escapeHtml(qTitle)}"
-        title="${escapeHtml(qTitle)}"
-      >
-        <span class="quality-btn__tag">FX</span>
-        <span class="quality-btn__val">${escapeHtml(qName)}</span>
-      </button>
-      <button
-        type="button"
-        class="icon-btn lang-pill"
-        data-action="toggle-locale"
-        aria-label="${escapeHtml(t.localeToggleAria)}"
-        title="${escapeHtml(t.localeToggleAria)}"
-      >
-        <span class="lang-pill__item ${snap.locale === 'uk' ? 'is-active' : ''}">UA</span>
-        <span class="lang-pill__sep" aria-hidden="true">/</span>
-        <span class="lang-pill__item ${snap.locale === 'en' ? 'is-active' : ''}">EN</span>
-      </button>
-      <button type="button" class="icon-btn" data-action="toggle-mute" aria-label="${escapeHtml(snap.muted ? t.unmuteLabel : t.muteLabel)}">
-        ${soundIconSvg(snap.muted)}
-      </button>
-      ${includeLeave ? `<button type="button" class="icon-btn icon-btn--danger" data-action="leave">${escapeHtml(t.leaveLabel)}</button>` : ''}
+      ${options.includeZoomInline ? renderZoomControls(snap.zoom, t, 'zoom-bar--inline') : ''}
+      <div class="utility-actions">
+        ${
+          options.showDirectLang
+            ? `<button
+                type="button"
+                class="icon-btn lang-pill"
+                data-action="toggle-locale"
+                aria-label="${escapeHtml(t.localeToggleAria)}"
+                title="${escapeHtml(t.localeToggleAria)}"
+              >
+                <span class="lang-pill__item ${snap.locale === 'uk' ? 'is-active' : ''}">UA</span>
+                <span class="lang-pill__sep" aria-hidden="true">/</span>
+                <span class="lang-pill__item ${snap.locale === 'en' ? 'is-active' : ''}">EN</span>
+              </button>`
+            : ''
+        }
+        <div class="settings-anchor">
+          <button
+            type="button"
+            class="icon-btn ${snap.settingsOpen ? 'is-open' : ''}"
+            data-action="toggle-settings"
+            aria-expanded="${snap.settingsOpen ? 'true' : 'false'}"
+            aria-label="${escapeHtml(t.settingsLabel)}"
+            title="${escapeHtml(t.settingsLabel)}"
+          >
+            ${gearIconSvg()}
+          </button>
+          ${renderSettingsPopover(snap, t)}
+        </div>
+        ${options.includeLeave ? `<button type="button" class="icon-btn icon-btn--danger" data-action="leave">${escapeHtml(t.leaveLabel)}</button>` : ''}
+      </div>
     </div>
   `;
 }
@@ -210,8 +277,8 @@ export function renderPlacementScreen(snap: HudSnapshot, t: Dictionary): string 
   }).join('');
 
   return `
-    <header class="top-bar">
-      <div>${snap.roomCode ? `<span class="room-chip">${escapeHtml(t.roomCodeLabel)}: ${escapeHtml(snap.roomCode)}</span>` : ''}</div>
+    <header class="top-bar top-bar--placement">
+      <div class="top-left-slot">${snap.roomCode ? `<span class="room-chip">${escapeHtml(t.roomCodeLabel)}: ${escapeHtml(snap.roomCode)}</span>` : ''}</div>
       <div class="turn-pill-stack">
         <div class="turn-pill">${escapeHtml(t.placementTitle(snap.placementPlayerLabel))}</div>
         ${snap.waitingOpponentFleet ? `<div class="combo-chip">${escapeHtml(t.waitingOpponentFleet)}</div>` : ''}
@@ -219,7 +286,7 @@ export function renderPlacementScreen(snap: HudSnapshot, t: Dictionary): string 
         ${snap.peerReconnecting ? `<div class="reconnect-chip">${escapeHtml(t.peerReconnectingNotice)}</div>` : ''}
       </div>
       <div class="top-right-group">
-        ${renderUtilities(snap, t, true, true)}
+        ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: true })}
       </div>
     </header>
     <section class="bottom-dock hud-interactive">
@@ -247,7 +314,7 @@ export function renderPlacementScreen(snap: HudSnapshot, t: Dictionary): string 
 export function renderHandoffScreen(snap: HudSnapshot, t: Dictionary): string {
   return `
     <header class="top-bar top-bar--lobby">
-      ${renderUtilities(snap, t, true, false)}
+      ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: false })}
     </header>
     <div class="curtain-overlay hud-interactive">
       <div class="curtain-card">
@@ -323,16 +390,36 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
     `;
   }
 
+  const selfOpen = snap.fleetPopoverSide === 'self';
+  const enemyOpen = snap.fleetPopoverSide === 'enemy';
+
   return `
-    <header class="top-bar">
+    <header class="top-bar top-bar--battle">
       ${
         view
-          ? `<div class="status-wing status-wing--self">
-              <div class="status-wing__head">
-                <span class="status-wing__name">${escapeHtml(snap.selfLabel)}</span>
-                <span class="status-wing__count">${view.self.remainingSegments}</span>
-              </div>
-              <div class="fleet-pips">${renderFleetPips(view.self.fleetStatus)}</div>
+          ? `<div class="status-anchor status-anchor--self hud-interactive">
+              <button
+                type="button"
+                class="status-wing status-wing--self ${selfOpen ? 'is-open' : ''}"
+                data-action="toggle-fleet-popover"
+                data-side="self"
+                aria-expanded="${selfOpen ? 'true' : 'false'}"
+                title="${escapeHtml(t.fleetDetailsHint)}"
+              >
+                <div class="status-wing__head">
+                  <span class="status-wing__name">${escapeHtml(snap.selfLabel)}</span>
+                  <span class="status-wing__count">${view.self.remainingSegments}</span>
+                  <span class="status-wing__caret" aria-hidden="true">▾</span>
+                </div>
+                <div class="fleet-pips">${renderFleetPips(view.self.fleetStatus)}</div>
+              </button>
+              ${
+                selfOpen
+                  ? `<div class="fleet-popover fleet-popover--self" role="dialog" aria-label="${escapeHtml(snap.selfLabel)}">
+                      ${renderFleetPopoverRows(view.self.fleetStatus, t)}
+                    </div>`
+                  : ''
+              }
             </div>`
           : '<div></div>'
       }
@@ -347,45 +434,74 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
       <div class="top-right-group">
         ${
           view
-            ? `<div class="status-wing status-wing--enemy">
-                <div class="status-wing__head">
-                  <span class="status-wing__count">${view.enemy.remainingSegments}</span>
-                  <span class="status-wing__name">${escapeHtml(snap.enemyLabel)}</span>
-                </div>
-                <div class="fleet-pips">${renderFleetPips(view.enemy.fleetStatus)}</div>
+            ? `<div class="status-anchor status-anchor--enemy hud-interactive">
+                <button
+                  type="button"
+                  class="status-wing status-wing--enemy ${enemyOpen ? 'is-open' : ''}"
+                  data-action="toggle-fleet-popover"
+                  data-side="enemy"
+                  aria-expanded="${enemyOpen ? 'true' : 'false'}"
+                  title="${escapeHtml(t.fleetDetailsHint)}"
+                >
+                  <div class="status-wing__head">
+                    <span class="status-wing__caret" aria-hidden="true">▾</span>
+                    <span class="status-wing__count">${view.enemy.remainingSegments}</span>
+                    <span class="status-wing__name">${escapeHtml(snap.enemyLabel)}</span>
+                  </div>
+                  <div class="fleet-pips">${renderFleetPips(view.enemy.fleetStatus)}</div>
+                </button>
+                ${
+                  enemyOpen
+                    ? `<div class="fleet-popover fleet-popover--enemy" role="dialog" aria-label="${escapeHtml(snap.enemyLabel)}">
+                        ${renderFleetPopoverRows(view.enemy.fleetStatus, t)}
+                      </div>`
+                    : ''
+                }
               </div>`
             : ''
         }
-        ${renderUtilities(snap, t, true, snap.screen === 'battle')}
+        ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: snap.screen === 'battle' })}
       </div>
     </header>
-    ${
-      showOverdrive
-        ? `<section class="overdrive-dock hud-interactive ${odReady ? 'is-ready' : ''}">
-            <div class="od-meter">
-              <span class="od-cells">
-                ${Array.from({ length: OVERDRIVE_MAX }, (_, i) => `<span class="od-cell ${i < odCharge ? 'is-filled' : ''}"></span>`).join('')}
-              </span>
-              <span class="od-label">${escapeHtml(odReady ? t.overdriveReady : t.overdriveCharge(odCharge, OVERDRIVE_MAX))}</span>
-            </div>
-            <button
-              type="button"
-              class="btn btn--gold ${snap.activeTool === 'scan' ? 'is-active' : ''}"
-              data-tool="scan"
-              title="${escapeHtml(t.echoScanHint)}"
-              ${!odReady ? 'disabled' : ''}
-            >${escapeHtml(t.echoScanName)}</button>
-            <button
-              type="button"
-              class="btn btn--gold ${snap.activeTool === 'ricochet' ? 'is-active' : ''}"
-              data-tool="ricochet"
-              title="${escapeHtml(t.ricochetHint)}"
-              ${!odReady ? 'disabled' : ''}
-            >${escapeHtml(t.ricochetName)}</button>
-            ${snap.activeTool !== 'fire' ? `<button type="button" class="btn" data-tool="fire">${escapeHtml(t.cancelAbility)}</button>` : ''}
-          </section>`
-        : '<div></div>'
-    }
+    <footer class="bottom-battle-bar">
+      ${
+        showOverdrive
+          ? `<section class="overdrive-dock hud-interactive ${odReady ? 'is-ready' : ''}">
+              <div class="od-meter">
+                <span class="od-cells">
+                  ${Array.from({ length: OVERDRIVE_MAX }, (_, i) => `<span class="od-cell ${i < odCharge ? 'is-filled' : ''}"></span>`).join('')}
+                </span>
+                <span class="od-label od-label--full">${escapeHtml(odReady ? t.overdriveReady : t.overdriveCharge(odCharge, OVERDRIVE_MAX))}</span>
+                <span class="od-label od-label--short">${odCharge}/${OVERDRIVE_MAX}</span>
+              </div>
+              <div class="od-actions">
+                <button
+                  type="button"
+                  class="btn btn--gold ${snap.activeTool === 'scan' ? 'is-active' : ''}"
+                  data-tool="scan"
+                  title="${escapeHtml(t.echoScanHint)}"
+                  ${!odReady ? 'disabled' : ''}
+                >
+                  <span class="btn-label--full">${escapeHtml(t.echoScanName)}</span>
+                  <span class="btn-label--short">${escapeHtml(t.echoScanShort)}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--gold ${snap.activeTool === 'ricochet' ? 'is-active' : ''}"
+                  data-tool="ricochet"
+                  title="${escapeHtml(t.ricochetHint)}"
+                  ${!odReady ? 'disabled' : ''}
+                >
+                  <span class="btn-label--full">${escapeHtml(t.ricochetName)}</span>
+                  <span class="btn-label--short">${escapeHtml(t.ricochetShort)}</span>
+                </button>
+                ${snap.activeTool !== 'fire' ? `<button type="button" class="btn btn--cancel" data-tool="fire">${escapeHtml(t.cancelAbility)}</button>` : ''}
+              </div>
+            </section>`
+          : '<div></div>'
+      }
+      ${snap.screen === 'battle' ? renderZoomControls(snap.zoom, t, 'zoom-bar--desktop') : ''}
+    </footer>
     ${overlayHtml}
   `;
 }

@@ -11,8 +11,17 @@ import {
   type ShotMark,
 } from '../game/engine.mjs';
 import { BoardView, type BoardSide, type TargetTool } from './board-view';
+import { createArenaEnvironment, type ArenaEnvironment } from './environment';
 import { createPostFxRig, type PostFxRig } from './post-fx';
+import {
+  loadQualityPreset,
+  resolveQualityProfile,
+  saveQualityPreset,
+  type QualityPreset,
+  type ResolvedQualityProfile,
+} from './quality';
 import { TILE_STEP } from './resonator-meshes';
+import { createTechSurfaceMaps, type TechSurfaceMaps } from './textures';
 import { ArenaVfx, type PopupTone } from './vfx';
 
 export type CameraFocusMode = 'lobby' | 'placement' | 'battle' | 'quick-battle' | 'victory';
@@ -29,12 +38,15 @@ export class ArenaScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly postFx: PostFxRig;
+  private postFx: PostFxRig;
+  private readonly environment: ArenaEnvironment;
+  private readonly techMaps: TechSurfaceMaps;
   private readonly selfBoard: BoardView;
   private readonly enemyBoard: BoardView;
   private readonly vfx: ArenaVfx;
-  private readonly stars: THREE.Points;
-  private readonly ambientGrid: THREE.GridHelper;
+
+  private qualityPreset: QualityPreset;
+  private qualityProfile: ResolvedQualityProfile;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
@@ -80,9 +92,12 @@ export class ArenaScene {
     this.height = Math.max(1, container.clientHeight);
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
+    this.qualityPreset = loadQualityPreset();
+    this.qualityProfile = resolveQualityProfile(this.qualityPreset);
+
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x060914);
-    this.scene.fog = new THREE.FogExp2(0x060914, 0.0145);
+    this.scene.fog = new THREE.FogExp2(0x060914, 0.0135);
 
     this.camera = new THREE.PerspectiveCamera(36, this.width / this.height, 0.5, 160);
 
@@ -90,18 +105,19 @@ export class ArenaScene {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const initialPr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
+    this.renderer.setPixelRatio(initialPr);
     this.renderer.setSize(this.width, this.height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.1;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
-    // Rich cool-indigo / cyan / magenta studio tabletop lighting
-    this.scene.add(new THREE.AmbientLight(0x8aa8e8, 0.72));
-    this.scene.add(new THREE.HemisphereLight(0x6bdcff, 0x260c30, 0.65));
+    // Rich cool-indigo / cyan / magenta studio tabletop lighting paired with procedural IBL
+    this.scene.add(new THREE.AmbientLight(0x88a8ec, 0.52));
+    this.scene.add(new THREE.HemisphereLight(0x7be0ff, 0x260c30, 0.58));
 
-    const keyLight = new THREE.DirectionalLight(0xeef6ff, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xf0f7ff, 1.35);
     keyLight.position.set(4, 26, 16);
     this.scene.add(keyLight);
 
@@ -113,54 +129,29 @@ export class ArenaScene {
     magentaRim.position.set(9.8, 7.2, 5.4);
     this.scene.add(magentaRim);
 
-    // Subtle deep atmospheric horizon grid sitting far beneath the floating matrices
-    this.ambientGrid = new THREE.GridHelper(96, 48, 0x214474, 0x122442);
-    this.ambientGrid.position.y = -2.85;
-    const gridMats = Array.isArray(this.ambientGrid.material) ? this.ambientGrid.material : [this.ambientGrid.material];
-    for (const m of gridMats) {
-      m.transparent = true;
-      m.opacity = 0.56;
-    }
-    this.scene.add(this.ambientGrid);
+    // Procedural neon IBL environment, anti-aliased GLSL horizon grid, and soft bokeh field
+    this.environment = createArenaEnvironment(this.renderer, this.scene, this.qualityProfile);
 
-    // Floating holographic dust motes
-    const starCount = 190;
-    const starPositions = new Float32Array(starCount * 3);
-    const starColors = new Float32Array(starCount * 3);
-    const c1 = new THREE.Color(0x2ef2ff);
-    const c2 = new THREE.Color(0xff2d8d);
-    const c3 = new THREE.Color(0xb8d4ff);
-    for (let i = 0; i < starCount; i += 1) {
-      starPositions[i * 3] = (Math.random() - 0.5) * 62;
-      starPositions[i * 3 + 1] = -2.2 + Math.random() * 14;
-      starPositions[i * 3 + 2] = (Math.random() - 0.5) * 46;
-      const pick = i % 5 === 0 ? c1 : i % 7 === 0 ? c2 : c3;
-      starColors[i * 3] = pick.r;
-      starColors[i * 3 + 1] = pick.g;
-      starColors[i * 3 + 2] = pick.b;
-    }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
-    const starMat = new THREE.PointsMaterial({
-      size: 0.14,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.65,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.stars = new THREE.Points(starGeo, starMat);
-    this.scene.add(this.stars);
+    const maxAniso = Math.min(this.qualityProfile.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy());
+    this.techMaps = createTechSurfaceMaps(maxAniso);
 
-    // Dual floating matrices
-    this.selfBoard = new BoardView('self', captions.self);
-    this.enemyBoard = new BoardView('enemy', captions.enemy);
+    // Dual floating matrices (InstancedMesh 10×10 tiles = 2 draw calls total)
+    this.selfBoard = new BoardView('self', captions.self, this.techMaps, maxAniso);
+    this.enemyBoard = new BoardView('enemy', captions.enemy, this.techMaps, maxAniso);
     this.scene.add(this.selfBoard.group, this.enemyBoard.group);
     this.layoutBoards(true);
 
     this.vfx = new ArenaVfx(this.scene, popupContainer);
-    this.postFx = createPostFxRig(this.renderer, this.scene, this.camera, this.width, this.height);
+    this.vfx.setMaxShards(this.qualityProfile.maxShards);
+    this.postFx = createPostFxRig(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.width,
+      this.height,
+      initialPr,
+      this.qualityProfile,
+    );
 
     const { pos, look } = this.computeDesiredCamera();
     this.camPosCurrent.copy(pos);
@@ -257,6 +248,32 @@ export class ArenaScene {
 
   setFocusMode(mode: CameraFocusMode): void {
     this.focusMode = mode;
+  }
+
+  getQualityPreset(): QualityPreset {
+    return this.qualityPreset;
+  }
+
+  setQualityPreset(preset: QualityPreset): void {
+    if (preset === this.qualityPreset) return;
+    this.qualityPreset = preset;
+    saveQualityPreset(preset);
+    this.qualityProfile = resolveQualityProfile(preset);
+    const pr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(this.width, this.height);
+    this.vfx.setMaxShards(this.qualityProfile.maxShards);
+    this.environment.applyQuality(this.renderer, this.qualityProfile);
+    this.postFx.dispose();
+    this.postFx = createPostFxRig(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.width,
+      this.height,
+      pr,
+      this.qualityProfile,
+    );
   }
 
   setCaptions(selfCaption: string, enemyCaption: string): void {
@@ -602,7 +619,7 @@ export class ArenaScene {
   private onResize(): void {
     this.width = Math.max(1, this.container.clientWidth);
     this.height = Math.max(1, this.container.clientHeight);
-    const pr = Math.min(window.devicePixelRatio || 1, 2);
+    const pr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(pr);
@@ -617,7 +634,7 @@ export class ArenaScene {
 
     if (this.hitStopRemaining > 0) {
       this.hitStopRemaining -= rawDt;
-      this.postFx.composer.render();
+      this.postFx.render();
       return;
     }
 
@@ -659,13 +676,13 @@ export class ArenaScene {
     );
     this.camera.lookAt(this.camLookCurrent);
 
-    this.stars.rotation.y = this.simTime * 0.018;
+    this.environment.update(this.simTime, this.selfBoard.group.position, this.enemyBoard.group.position, this.reducedMotion);
     this.selfBoard.update(this.simTime, rawDt, this.reducedMotion);
     this.enemyBoard.update(this.simTime, rawDt, this.reducedMotion);
     this.vfx.update(rawDt, this.camera, this.width, this.height);
     this.postFx.update(this.simTime, rawDt);
 
-    this.postFx.composer.render();
+    this.postFx.render();
   };
 
   dispose(): void {
@@ -680,6 +697,8 @@ export class ArenaScene {
     dom.removeEventListener('contextmenu', this.handleContextMenuBound);
     this.selfBoard.dispose();
     this.enemyBoard.dispose();
+    this.techMaps.dispose();
+    this.environment.dispose();
     this.vfx.dispose();
     this.postFx.dispose();
     this.renderer.dispose();

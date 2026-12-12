@@ -1,0 +1,219 @@
+import * as THREE from 'three';
+
+export interface TechSurfaceMaps {
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+export function createRulerTexture(
+  labels: string[],
+  horizontal: boolean,
+  colorCss: string,
+  anisotropy = 4,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  const stepPx = 192;
+  canvas.width = horizontal ? stepPx * 10 : 144;
+  canvas.height = horizontal ? 128 : stepPx * 10;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.font = '700 60px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = colorCss;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = colorCss;
+  ctx.shadowBlur = 10;
+  labels.forEach((label, i) => {
+    if (horizontal) {
+      ctx.fillText(label, i * stepPx + stepPx / 2, canvas.height / 2);
+    } else {
+      ctx.fillText(label, canvas.width / 2, i * stepPx + stepPx / 2);
+    }
+  });
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.anisotropy = anisotropy;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+export function createCaptionTexture(text: string, colorCss: string, anisotropy = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 140;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.font = '700 54px "Exo 2", system-ui, sans-serif';
+  ctx.fillStyle = colorCss;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = colorCss;
+  ctx.shadowBlur = 14;
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.anisotropy = anisotropy;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+export function createScanBadgeTexture(label: string, anisotropy = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 512, 512);
+
+  const isZero = label === '0';
+  const accent = isZero ? '#65b8d6' : label === '1' ? '#2ef2ff' : '#ffd644';
+
+  ctx.fillStyle = isZero ? 'rgba(11, 24, 42, 0.78)' : 'rgba(16, 26, 48, 0.9)';
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.moveTo(92, 40);
+  ctx.lineTo(420, 40);
+  ctx.lineTo(472, 92);
+  ctx.lineTo(472, 420);
+  ctx.lineTo(420, 472);
+  ctx.lineTo(92, 472);
+  ctx.lineTo(40, 420);
+  ctx.lineTo(40, 92);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 18;
+  ctx.font = '700 216px "JetBrains Mono", ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 256, 268);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = anisotropy;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  return tex;
+}
+
+export function createTechSurfaceMaps(anisotropy = 4): TechSurfaceMaps {
+  const size = 256;
+
+  // Roughness map: brushed anodized sheen + crisp machined perimeter groove
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d')!;
+  rCtx.fillStyle = '#5a5a5a';
+  rCtx.fillRect(0, 0, size, size);
+
+  // Subtle horizontal brushed streaks
+  for (let y = 0; y < size; y += 2) {
+    const tone = 72 + Math.floor(((Math.sin(y * 0.7) * 0.5 + 0.5) * 24 + ((y * 37) % 19)));
+    rCtx.fillStyle = `rgb(${tone},${tone},${tone})`;
+    rCtx.fillRect(0, y, size, 1);
+  }
+
+  // Machined inner frame panel (slightly glossier center, rougher bevels)
+  rCtx.strokeStyle = '#929292';
+  rCtx.lineWidth = 6;
+  rCtx.strokeRect(20, 20, size - 40, size - 40);
+  rCtx.strokeStyle = '#3c3c3c';
+  rCtx.lineWidth = 2;
+  rCtx.strokeRect(30, 30, size - 60, size - 60);
+
+  // Bump map: recessed precision panel lines and corner micro-notches
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d')!;
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y += 3) {
+    const shade = 122 + ((y * 29) % 14);
+    bCtx.fillStyle = `rgb(${shade},${shade},${shade})`;
+    bCtx.fillRect(0, y, size, 1);
+  }
+
+  bCtx.strokeStyle = '#404040';
+  bCtx.lineWidth = 5;
+  bCtx.strokeRect(22, 22, size - 44, size - 44);
+  bCtx.strokeStyle = '#b4b4b4';
+  bCtx.lineWidth = 2;
+  bCtx.strokeRect(28, 28, size - 56, size - 56);
+
+  // Subtle diagonal micro-grid accent inside tile face
+  bCtx.strokeStyle = 'rgba(255,255,255,0.06)';
+  bCtx.lineWidth = 1;
+  for (let offset = -size; offset < size * 2; offset += 24) {
+    bCtx.beginPath();
+    bCtx.moveTo(offset, 0);
+    bCtx.lineTo(offset + size, size);
+    bCtx.stroke();
+  }
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = anisotropy;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = anisotropy;
+
+  return {
+    roughnessMap,
+    bumpMap,
+    dispose() {
+      roughnessMap.dispose();
+      bumpMap.dispose();
+    },
+  };
+}
+
+export function createSoftParticleTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  grad.addColorStop(0.28, 'rgba(220, 245, 255, 0.85)');
+  grad.addColorStop(0.6, 'rgba(130, 210, 255, 0.24)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createContactGlowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+  grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.26)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

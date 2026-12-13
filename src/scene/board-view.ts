@@ -18,12 +18,8 @@ import {
   resonatorCenterLocal,
   type AnimatedResonatorHandle,
 } from './resonator-meshes';
-import {
-  createCaptionTexture,
-  createRulerTexture,
-  createScanBadgeTexture,
-  type TechSurfaceMaps,
-} from './textures';
+import { LaserReticle } from './reticle';
+import { createCaptionTexture, createRulerTexture, createScanBadgeTexture } from './textures';
 import { TileGrid, tileLocalPosition, type TileCellState } from './tile-grid';
 
 export type BoardSide = 'self' | 'enemy';
@@ -37,23 +33,35 @@ interface ScanOverlayHandle {
   dispose: () => void;
 }
 
+interface ActiveEmber {
+  group: THREE.Group;
+  flame: THREE.Mesh;
+  core: THREE.Mesh;
+  row: number;
+  col: number;
+  seed: number;
+}
+
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 const NUMBERS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
 
-const COLOR_VOID_RING = 0x4b7ea6;
-const COLOR_CLEARED_MARK = 0x3b4d70;
+const COLOR_VOID_RING = 0x3d63ff;
+const COLOR_CLEARED_MARK = 0x415e96;
+const COLOR_EMBER_FLAME = 0xff8a3d;
+const COLOR_EMBER_CORE = 0xff3355;
 
 function createCornerBracketReticle(span: number, colorHex: number): { group: THREE.Group; dispose: () => void } {
   const group = new THREE.Group();
   const half = span / 2;
   const arm = Math.min(0.28, span * 0.24);
-  const thick = 0.048;
+  const thick = 0.044;
   const mat = new THREE.MeshBasicMaterial({
-    color: colorHex,
+    color: new THREE.Color(colorHex).multiplyScalar(1.3),
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.94,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
 
   const barH = new THREE.PlaneGeometry(arm, thick);
@@ -88,53 +96,59 @@ export class BoardView {
   readonly hitPlane: THREE.Mesh;
 
   private readonly accentHex: number;
+  private readonly accentColor: THREE.Color;
   private readonly anisotropy: number;
   private readonly tileGrid: TileGrid;
 
   private readonly voidRingGeo: THREE.RingGeometry;
-  private readonly voidInnerGeo: THREE.RingGeometry;
+  private readonly voidDotGeo: THREE.CircleGeometry;
   private readonly clearedGeo: THREE.RingGeometry;
-  private readonly hitRingGeo: THREE.RingGeometry;
-  private readonly hitCoreGeo: THREE.OctahedronGeometry;
+  private readonly emberFlameGeo: THREE.CylinderGeometry;
+  private readonly emberCoreGeo: THREE.OctahedronGeometry;
 
   private readonly resonatorLayer = new THREE.Group();
   private readonly hologramLayer = new THREE.Group();
   private readonly scanLayer = new THREE.Group();
   private readonly markerLayer = new THREE.Group();
   private readonly previewLayer = new THREE.Group();
+  private readonly tempShatterLayer = new THREE.Group();
 
-  private readonly resonators = new Map<string, AnimatedResonatorHandle>();
+  private readonly resonators = new Map<string, { data: PlacedResonator; handle: AnimatedResonatorHandle }>();
+  private readonly occupiedCells = new Set<string>();
   private readonly holograms = new Map<
     string,
-    { group: THREE.Group; update: (time: number) => void; dispose: () => void }
+    { data: PlacedResonator; group: THREE.Group; update: (time: number, lift?: number) => void; dispose: () => void }
   >();
   private readonly scanOverlays = new Map<string, ScanOverlayHandle>();
+  private readonly embers = new Map<number, ActiveEmber>();
 
   private previewHandle: AnimatedResonatorHandle | null = null;
   private lastPreviewKey = '';
 
-  private readonly hoverReticle: THREE.Group;
-  private readonly scanReticle: THREE.Group;
-  private readonly ghostReticle: THREE.Group;
-  private readonly ghostTargetPos = new THREE.Vector3();
-  private ghostVisible = false;
+  private readonly targetReticle: LaserReticle;
+  private readonly ghostReticle: LaserReticle;
   private ghostCoord: GridCoord | null = null;
 
   private readonly cloakMesh: THREE.Mesh;
-  private readonly rimLineMat: THREE.LineBasicMaterial;
-  private readonly rimGlowMat: THREE.MeshBasicMaterial;
+  private readonly rimRailMat: THREE.MeshBasicMaterial;
   private readonly captionMat: THREE.MeshBasicMaterial;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly ownedTextures: THREE.Texture[] = [];
   private readonly extraDisposers: Array<() => void> = [];
 
-  private activeTurnBoost = 0;
+  private readonly goalPos = new THREE.Vector3();
+  private shown = 1;
+  private showGoal = 1;
+  private activeTurnBoost = 1;
 
-  constructor(side: BoardSide, caption: string, techMaps: TechSurfaceMaps, anisotropy = 4) {
+  private readonly scratchPos = new THREE.Vector3();
+
+  constructor(side: BoardSide, caption: string, anisotropy = 4) {
     this.side = side;
     this.anisotropy = anisotropy;
-    this.accentHex = side === 'self' ? 0x2ef2ff : 0xff2d8d;
+    this.accentHex = side === 'self' ? 0x12f2ff : 0xff2bd6;
+    this.accentColor = new THREE.Color(this.accentHex);
 
     const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
       this.ownedGeometries.push(g);
@@ -146,93 +160,60 @@ export class BoardView {
     };
 
     const gridSpan = BOARD_SIZE * TILE_STEP;
-    const frameSpan = gridSpan + 1.54;
+    const frameSpan = gridSpan + 1.56;
 
-    // Floating obsidian anodized chassis slab with brushed micro-texture and IBL sheen
-    const baseGeo = trackGeo(new THREE.BoxGeometry(frameSpan, 0.46, frameSpan));
-    const baseMat = trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: side === 'self' ? 0x091328 : 0x1a0e29,
-        metalness: 0.84,
-        roughness: 0.3,
-        roughnessMap: techMaps.roughnessMap,
-        bumpMap: techMaps.bumpMap,
-        bumpScale: 0.01,
-        clearcoat: 0.55,
-        clearcoatRoughness: 0.28,
-        envMapIntensity: 1.25,
-      }),
+    // Floating deep-obsidian hover baseplate suspended beneath the kinetic tile matrix
+    const underPlate = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(frameSpan + 0.16, 0.28, frameSpan + 0.16)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x070818, metalness: 0.88, roughness: 0.42 })),
     );
-    const base = new THREE.Mesh(baseGeo, baseMat);
-    base.position.y = -0.36;
-    this.group.add(base);
+    underPlate.position.y = -1.16;
+    this.group.add(underPlate);
 
-    // Subtle luminous recessed seam backdrop under tile gaps
-    const grooveMesh = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(gridSpan + 0.08, gridSpan + 0.08)),
+    // Subtle dark deck collar supporting coordinate rulers cleanly outside the tiles
+    const deckRim = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(frameSpan, 0.22, frameSpan)),
       trackMat(
-        new THREE.MeshBasicMaterial({
-          color: side === 'self' ? 0x144966 : 0x621844,
-          transparent: true,
-          opacity: 0.62,
+        new THREE.MeshStandardMaterial({
+          color: side === 'self' ? 0x091124 : 0x170c24,
+          metalness: 0.82,
+          roughness: 0.36,
         }),
       ),
     );
-    grooveMesh.rotation.x = -Math.PI / 2;
-    grooveMesh.position.y = -0.115;
-    this.group.add(grooveMesh);
+    deckRim.position.y = -0.35;
+    this.group.add(deckRim);
 
-    // Recessed lower hover plate
-    const under = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(frameSpan - 0.9, 0.14, frameSpan - 0.9)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x050812, metalness: 0.65, roughness: 0.55 })),
-    );
-    under.position.y = -0.66;
-    this.group.add(under);
-
-    // Crisp luminous perimeter neon rim (actually bound to rimLineMat + volumetric rimGlowMat!)
-    const rimBox = new THREE.BoxGeometry(frameSpan + 0.04, 0.08, frameSpan + 0.04);
-    const rimEdges = trackGeo(new THREE.EdgesGeometry(rimBox));
-    rimBox.dispose();
-    this.rimLineMat = trackMat(
-      new THREE.LineBasicMaterial({
-        color: this.accentHex,
-        transparent: true,
-        opacity: 0.72,
-      }),
-    );
-    const rim = new THREE.LineSegments(rimEdges, this.rimLineMat);
-    rim.position.y = -0.11;
-    this.group.add(rim);
-
-    // Subtle 3D volumetric neon rail bars along the four chassis edges (anti-aliased & HDR bloom friendly)
-    this.rimGlowMat = trackMat(
+    // Crisp HDR neon perimeter rails positioned slightly below top lip so A–J / 1–10 stay razor readable
+    this.rimRailMat = trackMat(
       new THREE.MeshBasicMaterial({
-        color: this.accentHex,
-        transparent: true,
-        opacity: 0.42,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+        color: this.accentColor.clone().multiplyScalar(1.32),
+        toneMapped: false,
       }),
     );
-    const railHGeo = trackGeo(new THREE.BoxGeometry(frameSpan + 0.06, 0.036, 0.036));
-    const railVGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.036, frameSpan + 0.06));
+    const halfRail = frameSpan / 2 + 0.04;
+    const railHGeo = trackGeo(new THREE.BoxGeometry(frameSpan + 0.12, 0.04, 0.04));
+    const railVGeo = trackGeo(new THREE.BoxGeometry(0.04, 0.04, frameSpan + 0.12));
     for (const s of [-1, 1]) {
-      const hRail = new THREE.Mesh(railHGeo, this.rimGlowMat);
-      hRail.position.set(0, -0.11, s * (frameSpan / 2 + 0.01));
-      const vRail = new THREE.Mesh(railVGeo, this.rimGlowMat);
-      vRail.position.set(s * (frameSpan / 2 + 0.01), -0.11, 0);
+      const hRail = new THREE.Mesh(railHGeo, this.rimRailMat);
+      hRail.position.set(0, -0.26, s * halfRail);
+      const vRail = new THREE.Mesh(railVGeo, this.rimRailMat);
+      vRail.position.set(s * halfRail, -0.26, 0);
       this.group.add(hRail, vRail);
     }
 
-    // Glowing corner brackets on deck top
-    const frameCorners = createCornerBracketReticle(frameSpan + 0.24, this.accentHex);
-    frameCorners.group.position.y = -0.09;
-    this.group.add(frameCorners.group);
-    this.extraDisposers.push(frameCorners.dispose);
+    // Corner suspension struts connecting perimeter rail to hover baseplate
+    const strutGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.88, 0.032));
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const strut = new THREE.Mesh(strutGeo, this.rimRailMat);
+        strut.position.set(sx * halfRail, -0.7, sz * halfRail);
+        this.group.add(strut);
+      }
+    }
 
-    // HiDPI coordinate rulers elevated slightly on frame lip
-    const rulerCss = side === 'self' ? 'rgba(154, 246, 255, 0.94)' : 'rgba(255, 166, 214, 0.94)';
+    // HiDPI coordinate rulers cleanly clear of the glowing rim
+    const rulerCss = side === 'self' ? 'rgba(176, 249, 255, 0.96)' : 'rgba(255, 178, 224, 0.96)';
     const colTex = createRulerTexture(LETTERS, true, rulerCss, anisotropy);
     const rowTex = createRulerTexture(NUMBERS, false, rulerCss, anisotropy);
     this.ownedTextures.push(colTex, rowTex);
@@ -242,7 +223,7 @@ export class BoardView {
       trackMat(new THREE.MeshBasicMaterial({ map: colTex, transparent: true, depthWrite: false })),
     );
     colStrip.rotation.x = -Math.PI / 2;
-    colStrip.position.set(0, 0.135, -gridSpan / 2 - 0.5);
+    colStrip.position.set(0, 0.015, -gridSpan / 2 - 0.44);
     this.group.add(colStrip);
 
     const rowStrip = new THREE.Mesh(
@@ -250,126 +231,61 @@ export class BoardView {
       trackMat(new THREE.MeshBasicMaterial({ map: rowTex, transparent: true, depthWrite: false })),
     );
     rowStrip.rotation.x = -Math.PI / 2;
-    rowStrip.position.set(-gridSpan / 2 - 0.48, 0.135, 0);
+    rowStrip.position.set(-gridSpan / 2 - 0.44, 0.015, 0);
     this.group.add(rowStrip);
 
-    // Front deck caption strip tilted gently toward the 42.5° camera for razor-sharp legibility
+    // Front deck caption strip tilted toward the camera for clean legibility
     const captionTex = createCaptionTexture(caption, this.captionColorCss(), anisotropy);
     this.captionMat = trackMat(new THREE.MeshBasicMaterial({ map: captionTex, transparent: true, depthWrite: false }));
-    const captionMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.2, 1.02)), this.captionMat);
+    const captionMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.0, 0.96)), this.captionMat);
     captionMesh.rotation.x = -Math.PI / 3.05;
-    captionMesh.position.set(0, 0.14, gridSpan / 2 + 1.18);
+    captionMesh.position.set(0, 0.06, gridSpan / 2 + 1.18);
     this.group.add(captionMesh);
 
-    // Instanced 10×10 beveled tile matrix (1 draw call per board!)
-    this.tileGrid = new TileGrid(side, this.accentHex, techMaps);
-    this.group.add(this.tileGrid.mesh);
+    // Dual-InstancedMesh 10×10 beveled tile matrix + HDR neon rims (2 draw calls total!)
+    this.tileGrid = new TileGrid(side, this.accentHex);
+    this.group.add(this.tileGrid.group);
 
-    // Shared socket marker geometries (higher segment counts for smooth circles)
-    this.voidRingGeo = trackGeo(new THREE.RingGeometry(0.21, 0.29, 32));
+    // Shared socket marker & hit-ember geometries
+    this.voidRingGeo = trackGeo(new THREE.RingGeometry(0.18, 0.29, 36));
     this.voidRingGeo.rotateX(-Math.PI / 2);
-    this.voidInnerGeo = trackGeo(new THREE.RingGeometry(0.06, 0.095, 24));
-    this.voidInnerGeo.rotateX(-Math.PI / 2);
+    this.voidDotGeo = trackGeo(new THREE.CircleGeometry(0.065, 18));
+    this.voidDotGeo.rotateX(-Math.PI / 2);
     this.clearedGeo = trackGeo(new THREE.RingGeometry(0.08, 0.135, 4));
     this.clearedGeo.rotateX(-Math.PI / 2);
-    this.hitRingGeo = trackGeo(new THREE.RingGeometry(0.24, 0.35, 6));
-    this.hitRingGeo.rotateX(-Math.PI / 2);
-    this.hitCoreGeo = trackGeo(new THREE.OctahedronGeometry(0.145, 0));
+    this.emberFlameGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.135, 0.72, 10, 1, true));
+    this.emberFlameGeo.translate(0, 0.36, 0);
+    this.emberCoreGeo = trackGeo(new THREE.OctahedronGeometry(0.095, 0));
 
-    // Invisible plane spanning exact grid bounds for reliable drag raycasting
+    // Invisible hit plane spanning exact grid bounds for reliable raycasting
     this.hitPlane = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(gridSpan, gridSpan)),
       trackMat(new THREE.MeshBasicMaterial({ visible: false })),
     );
     this.hitPlane.rotation.x = -Math.PI / 2;
-    this.hitPlane.position.y = 0.16;
+    this.hitPlane.position.y = 0.04;
     this.hitPlane.userData = { side, isBoardPlane: true };
     this.group.add(this.hitPlane);
 
-    this.group.add(this.markerLayer, this.resonatorLayer, this.hologramLayer, this.scanLayer, this.previewLayer);
+    this.group.add(
+      this.markerLayer,
+      this.resonatorLayer,
+      this.hologramLayer,
+      this.scanLayer,
+      this.previewLayer,
+      this.tempShatterLayer,
+    );
 
-    // Laser lock reticle (single tile)
-    const hoverBracket = createCornerBracketReticle(0.96, 0xffd644);
-    this.hoverReticle = hoverBracket.group;
-    this.extraDisposers.push(hoverBracket.dispose);
-    const crossRing = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(0.18, 0.22, 32)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0.85,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      ),
-    );
-    crossRing.rotation.x = -Math.PI / 2;
-    this.hoverReticle.add(crossRing);
-    this.hoverReticle.visible = false;
-    this.group.add(this.hoverReticle);
-
-    // Echo scan 2×2 reticle
-    const scanBracket = createCornerBracketReticle(TILE_STEP * 2 - 0.04, 0xffd644);
-    this.scanReticle = scanBracket.group;
-    this.extraDisposers.push(scanBracket.dispose);
-    const scanFill = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(TILE_STEP * 2 - 0.1, TILE_STEP * 2 - 0.1)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0x2ef2ff,
-          transparent: true,
-          opacity: 0.16,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      ),
-    );
-    scanFill.rotation.x = -Math.PI / 2;
-    this.scanReticle.add(scanFill);
-    this.scanReticle.visible = false;
-    this.group.add(this.scanReticle);
-
-    // LAN Opponent Ghost Reticle
-    const ghostBracket = createCornerBracketReticle(1.06, 0xff2d8d);
-    this.ghostReticle = ghostBracket.group;
-    this.extraDisposers.push(ghostBracket.dispose);
-    const ghostOuter = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(0.32, 0.37, 36)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0xff2d8d,
-          transparent: true,
-          opacity: 0.88,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      ),
-    );
-    ghostOuter.rotation.x = -Math.PI / 2;
-    const ghostDot = new THREE.Mesh(
-      trackGeo(new THREE.CircleGeometry(0.075, 24)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0xffb3d6,
-          transparent: true,
-          opacity: 0.9,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      ),
-    );
-    ghostDot.rotation.x = -Math.PI / 2;
-    this.ghostReticle.add(ghostOuter, ghostDot);
-    this.ghostReticle.visible = false;
-    this.group.add(this.ghostReticle);
+    // Kinetic vertical-laser targeting reticles
+    this.targetReticle = new LaserReticle(this.group, 0x12f2ff);
+    this.ghostReticle = new LaserReticle(this.group, 0xff2bd6, { ghost: true });
 
     // Cloak plane for Quick Battle privacy
     this.cloakMesh = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(gridSpan - 0.05, gridSpan - 0.05)),
       trackMat(
         new THREE.MeshBasicMaterial({
-          color: 0x164a66,
+          color: 0x124866,
           transparent: true,
           opacity: 0.14,
           blending: THREE.AdditiveBlending,
@@ -378,13 +294,13 @@ export class BoardView {
       ),
     );
     this.cloakMesh.rotation.x = -Math.PI / 2;
-    this.cloakMesh.position.y = 0.21;
+    this.cloakMesh.position.y = 0.08;
     this.cloakMesh.visible = false;
     this.group.add(this.cloakMesh);
   }
 
   private captionColorCss(): string {
-    return this.side === 'self' ? 'rgba(182, 249, 255, 0.98)' : 'rgba(255, 178, 220, 0.98)';
+    return this.side === 'self' ? 'rgba(182, 249, 255, 0.98)' : 'rgba(255, 178, 226, 0.98)';
   }
 
   setCaption(text: string): void {
@@ -402,9 +318,25 @@ export class BoardView {
     this.activeTurnBoost = active ? 1 : 0;
   }
 
-  worldPointForCell(row: number, col: number, yOffset = 0.22): THREE.Vector3 {
+  /** Smoothly position and show/hide the board (0 drops & shrinks cleanly out of sight). */
+  setLayoutTarget(pos: THREE.Vector3, shown = 1, instant = false): void {
+    this.goalPos.copy(pos);
+    this.showGoal = shown;
+    if (instant) {
+      this.shown = shown;
+      this.group.visible = shown > 0.02;
+      this.group.scale.setScalar(0.62 + 0.38 * shown);
+      this.group.position.set(pos.x, pos.y - (1 - shown) * 6.5, pos.z);
+    }
+  }
+
+  isInteractable(): boolean {
+    return this.group.visible && this.shown > 0.85;
+  }
+
+  worldPointForCell(row: number, col: number, yOffset = 0.05): THREE.Vector3 {
     const local = tileLocalPosition(row, col);
-    local.y = yOffset;
+    local.y = this.tileGrid.heightAt(row, col) + yOffset;
     return this.group.localToWorld(local);
   }
 
@@ -416,68 +348,136 @@ export class BoardView {
     return { row, col };
   }
 
-  syncResonators(list: PlacedResonator[], shatteredIds: Set<string>, colorMode: 'cyan' | 'magenta', instant = false): void {
+  private averageTileHeight(r: PlacedResonator): number {
+    const cells = getResonatorCells(r);
+    let sum = 0;
+    for (const c of cells) {
+      sum += this.tileGrid.heightAt(c.row, c.col);
+    }
+    return cells.length > 0 ? sum / cells.length : 0;
+  }
+
+  /** Temporarily materializes a 3D resonator (e.g., on enemy board right before shattering it). */
+  materializeTempResonator(resonator: PlacedResonator, colorMode: 'cyan' | 'magenta'): AnimatedResonatorHandle {
+    const handle = createResonatorMesh(`temp-${resonator.id}`, resonator.type, resonator.size, colorMode);
+    const center = resonatorCenterLocal(resonator.row, resonator.col, resonator.size, resonator.orientation);
+    const yaw = orientationToYaw(resonator.orientation);
+    handle.group.position.copy(center);
+    handle.targetPosition.copy(center);
+    handle.currentYaw = yaw;
+    handle.targetYaw = yaw;
+    handle.pivot.rotation.y = yaw;
+    handle.baseY = this.averageTileHeight(resonator);
+    handle.group.position.y = handle.baseY;
+    this.tempShatterLayer.add(handle.group);
+    return handle;
+  }
+
+  syncResonators(
+    list: PlacedResonator[],
+    shatteredIds: Set<string>,
+    colorMode: 'cyan' | 'magenta',
+    instant = false,
+    shots?: Record<string, ShotMark>,
+  ): void {
     const keep = new Set<string>();
+    this.occupiedCells.clear();
+
     for (const r of list) {
       if (shatteredIds.has(r.id)) continue;
       keep.add(r.id);
-      let handle = this.resonators.get(r.id);
+      const cells = getResonatorCells(r);
+      let hitCount = 0;
+      for (const c of cells) {
+        const key = coordKey(c.row, c.col);
+        this.occupiedCells.add(key);
+        if (shots && shots[key] === 'hit') hitCount += 1;
+      }
+
+      let entry = this.resonators.get(r.id);
       const center = resonatorCenterLocal(r.row, r.col, r.size, r.orientation);
       const yaw = orientationToYaw(r.orientation);
-      if (!handle) {
-        handle = createResonatorMesh(r.id, r.type, r.size, colorMode);
+      if (!entry) {
+        const handle = createResonatorMesh(r.id, r.type, r.size, colorMode);
         handle.group.position.copy(center);
         handle.targetPosition.copy(center);
         handle.currentYaw = yaw;
         handle.targetYaw = yaw;
+        handle.pivot.rotation.y = yaw;
+        handle.setDamage(hitCount / r.size);
         if (!instant) handle.triggerPlaceBounce();
         this.resonatorLayer.add(handle.group);
-        this.resonators.set(r.id, handle);
+        entry = { data: { ...r }, handle };
+        this.resonators.set(r.id, entry);
       } else {
-        const rotated = Math.abs(handle.targetYaw - yaw) > 0.01;
-        const moved = handle.targetPosition.distanceToSquared(center) > 0.01;
-        handle.setMode(colorMode);
-        handle.targetPosition.copy(center);
-        handle.targetYaw = yaw;
+        const rotated = Math.abs(entry.handle.targetYaw - yaw) > 0.01;
+        const moved = entry.handle.targetPosition.distanceToSquared(center) > 0.01;
+        entry.data = { ...r };
+        entry.handle.setMode(colorMode);
+        entry.handle.setDamage(hitCount / r.size);
+        entry.handle.targetPosition.copy(center);
+        entry.handle.targetYaw = yaw;
         if (instant) {
-          handle.group.position.copy(center);
-          handle.currentYaw = yaw;
+          entry.handle.group.position.copy(center);
+          entry.handle.currentYaw = yaw;
+          entry.handle.pivot.rotation.y = yaw;
         } else if (rotated) {
-          handle.triggerRotateFlash();
+          entry.handle.triggerRotateFlash();
         } else if (moved) {
-          handle.triggerPlaceBounce();
+          entry.handle.triggerPlaceBounce();
         }
       }
     }
 
-    for (const [id, handle] of this.resonators.entries()) {
+    for (const [id, entry] of this.resonators.entries()) {
       if (!keep.has(id)) {
-        this.resonatorLayer.remove(handle.group);
-        handle.dispose();
+        this.resonatorLayer.remove(entry.handle.group);
+        entry.handle.dispose();
         this.resonators.delete(id);
       }
     }
   }
 
   triggerResonatorReject(id: string): void {
-    this.resonators.get(id)?.triggerRejectShake();
+    this.resonators.get(id)?.handle.triggerRejectShake();
   }
 
   syncShatteredHolograms(shattered: PlacedResonator[], colorHex: number): void {
     const keep = new Set<string>();
+    const sunkKeys = new Set<string>();
+
     for (const r of shattered) {
       keep.add(r.id);
+      for (const c of getResonatorCells(r)) {
+        sunkKeys.add(coordKey(c.row, c.col));
+      }
       if (!this.holograms.has(r.id)) {
         const holo = createShatteredHologram(r, colorHex);
         this.hologramLayer.add(holo.group);
-        this.holograms.set(r.id, holo);
+        this.holograms.set(r.id, { data: { ...r }, ...holo });
       }
     }
+
     for (const [id, holo] of this.holograms.entries()) {
       if (!keep.has(id)) {
         this.hologramLayer.remove(holo.group);
         holo.dispose();
         this.holograms.delete(id);
+      }
+    }
+
+    // Mark tiles belonging to shattered resonators so they glow magenta-pink and drop lingering embers
+    for (let row = 0; row < BOARD_SIZE; row += 1) {
+      for (let col = 0; col < BOARD_SIZE; col += 1) {
+        const cell = this.tileGrid.cells[row]![col]!;
+        const isSunk = sunkKeys.has(coordKey(row, col));
+        if (cell.sunk !== isSunk) {
+          cell.sunk = isSunk;
+          if (isSunk) {
+            this.clearCellMarker(cell);
+            cell.targetY = 0;
+          }
+        }
       }
     }
   }
@@ -494,6 +494,7 @@ export class BoardView {
   }
 
   private clearCellMarker(cell: TileCellState): void {
+    this.embers.delete(cell.index);
     if (!cell.markerGroup) return;
     this.markerLayer.remove(cell.markerGroup);
     cell.markerGroup.traverse((obj) => {
@@ -509,63 +510,107 @@ export class BoardView {
     cell.mark = mark;
 
     if (mark === 'miss') {
-      cell.targetY = -0.26;
-      if (immediate) cell.offsetY = -0.26;
+      cell.targetY = -0.34;
+      if (immediate) cell.offsetY = -0.34;
       else cell.velocityY -= 4.8;
       const g = new THREE.Group();
-      g.position.set(cell.baseX, 0.01, cell.baseZ);
+      g.position.set(cell.baseX, 0.014, cell.baseZ);
+      g.userData = { lift: 0.014 };
+      const c = new THREE.Color(COLOR_VOID_RING).multiplyScalar(1.55);
       const outer = new THREE.Mesh(
         this.voidRingGeo,
-        new THREE.MeshBasicMaterial({ color: COLOR_VOID_RING, transparent: true, opacity: 0.72 }),
+        new THREE.MeshBasicMaterial({
+          color: c,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        }),
       );
-      const inner = new THREE.Mesh(
-        this.voidInnerGeo,
-        new THREE.MeshBasicMaterial({ color: 0x89c4ea, transparent: true, opacity: 0.45 }),
+      const dot = new THREE.Mesh(
+        this.voidDotGeo,
+        new THREE.MeshBasicMaterial({
+          color: c.clone().multiplyScalar(1.4),
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        }),
       );
-      g.add(outer, inner);
+      g.add(outer, dot);
       this.markerLayer.add(g);
       cell.markerGroup = g;
     } else if (mark === 'cleared') {
-      cell.targetY = -0.14;
-      if (immediate) cell.offsetY = -0.14;
+      cell.targetY = -0.18;
+      if (immediate) cell.offsetY = -0.18;
+      else cell.velocityY -= 2.8;
       const g = new THREE.Group();
-      g.position.set(cell.baseX, 0.06, cell.baseZ);
+      g.position.set(cell.baseX, 0.014, cell.baseZ);
+      g.userData = { lift: 0.014 };
       const diamond = new THREE.Mesh(
         this.clearedGeo,
-        new THREE.MeshBasicMaterial({ color: COLOR_CLEARED_MARK, transparent: true, opacity: 0.55 }),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(COLOR_CLEARED_MARK).multiplyScalar(1.2),
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        }),
       );
       g.add(diamond);
       this.markerLayer.add(g);
       cell.markerGroup = g;
     } else if (mark === 'hit') {
-      cell.targetY = -0.09;
-      if (immediate) cell.offsetY = -0.09;
-      else cell.velocityY -= 7.2;
-      const g = new THREE.Group();
-      g.position.set(cell.baseX, 0.14, cell.baseZ);
-      const ring = new THREE.Mesh(
-        this.hitRingGeo,
-        new THREE.MeshBasicMaterial({
-          color: this.side === 'enemy' ? 0xff2d8d : 0xff4978,
-          transparent: true,
-          opacity: 0.95,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      const ember = new THREE.Mesh(
-        this.hitCoreGeo,
-        new THREE.MeshBasicMaterial({
-          color: 0xffd644,
-          transparent: true,
-          opacity: 0.95,
-          blending: THREE.AdditiveBlending,
-        }),
-      );
-      ember.position.y = 0.14;
-      g.add(ring, ember);
-      this.markerLayer.add(g);
-      cell.markerGroup = g;
+      cell.targetY = cell.sunk ? 0 : -0.05;
+      if (immediate) cell.offsetY = cell.targetY;
+      else cell.velocityY -= 6.5;
+
+      if (!cell.sunk) {
+        const g = new THREE.Group();
+        const onModule = this.occupiedCells.has(coordKey(cell.row, cell.col));
+        const lift = onModule ? 0.54 : 0.025;
+        g.position.set(cell.baseX, lift, cell.baseZ);
+        g.userData = { lift };
+
+        const flame = new THREE.Mesh(
+          this.emberFlameGeo,
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(COLOR_EMBER_FLAME).multiplyScalar(2.4),
+            transparent: true,
+            opacity: 0.92,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            toneMapped: false,
+            side: THREE.DoubleSide,
+          }),
+        );
+        const core = new THREE.Mesh(
+          this.emberCoreGeo,
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(COLOR_EMBER_CORE).multiplyScalar(3.6),
+            transparent: true,
+            opacity: 0.98,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            toneMapped: false,
+          }),
+        );
+        core.position.y = 0.12;
+        g.add(flame, core);
+        this.markerLayer.add(g);
+        cell.markerGroup = g;
+        this.embers.set(cell.index, {
+          group: g,
+          flame,
+          core,
+          row: cell.row,
+          col: cell.col,
+          seed: Math.random() * 10,
+        });
+      }
     } else {
       cell.targetY = 0;
       if (immediate) {
@@ -588,9 +633,9 @@ export class BoardView {
       }
       const group = new THREE.Group();
       const topLeft = tileLocalPosition(scan.row, scan.col);
-      group.position.set(topLeft.x + TILE_STEP / 2, 0.25, topLeft.z + TILE_STEP / 2);
+      group.position.set(topLeft.x + TILE_STEP / 2, 0.05, topLeft.z + TILE_STEP / 2);
 
-      const accent = scan.count === 0 ? 0x4da0c0 : scan.count === 1 ? 0x2ef2ff : 0xffd644;
+      const accent = scan.count === 0 ? 0x4da0c0 : scan.count === 1 ? 0x12f2ff : 0xffd644;
       const border = createCornerBracketReticle(TILE_STEP * 2 - 0.12, accent);
       group.add(border.group);
 
@@ -604,7 +649,7 @@ export class BoardView {
       });
       const badge = new THREE.Mesh(badgeGeo, badgeMat);
       badge.rotation.x = -Math.PI / 2.9;
-      badge.position.y = 0.22;
+      badge.position.y = 0.24;
       group.add(badge);
 
       this.scanLayer.add(group);
@@ -633,14 +678,12 @@ export class BoardView {
 
   clearHighlights(): void {
     this.tileGrid.clearHighlights();
-    this.hoverReticle.visible = false;
-    this.scanReticle.visible = false;
+    this.targetReticle.hide();
   }
 
   setTargetHover(coord: GridCoord | null, tool: TargetTool): void {
     this.clearHighlights();
     if (!coord) return;
-    const pos = tileLocalPosition(coord.row, coord.col);
 
     if (tool === 'scan') {
       const ar = Math.max(0, Math.min(BOARD_SIZE - 2, coord.row));
@@ -651,16 +694,23 @@ export class BoardView {
         }
       }
       const tl = tileLocalPosition(ar, ac);
-      this.scanReticle.position.set(tl.x + TILE_STEP / 2, 0.34, tl.z + TILE_STEP / 2);
-      this.scanReticle.visible = true;
+      this.scratchPos.set(tl.x + TILE_STEP / 2, 0.06, tl.z + TILE_STEP / 2);
+      this.targetReticle.setColor(0x7dfff0);
+      this.targetReticle.show(this.scratchPos, { size: 2, blocked: false });
       return;
     }
 
     const centerCell = this.tileGrid.getCell(coord.row, coord.col);
-    if (!centerCell || centerCell.mark !== null) return;
+    if (!centerCell) return;
+
+    const blocked = centerCell.mark !== null;
+    const pos = tileLocalPosition(coord.row, coord.col);
+    this.scratchPos.set(pos.x, this.tileGrid.heightAt(coord.row, coord.col) + 0.06, pos.z);
+    this.targetReticle.setColor(tool === 'ricochet' ? 0xff8a3d : 0x12f2ff);
+    this.targetReticle.show(this.scratchPos, { size: 1, blocked });
+
+    if (blocked) return;
     centerCell.highlight = 'hover';
-    this.hoverReticle.position.set(pos.x, 0.34, pos.z);
-    this.hoverReticle.visible = true;
 
     if (tool === 'ricochet') {
       for (const [dr, dc] of [
@@ -702,13 +752,13 @@ export class BoardView {
       if (!tile) continue;
       tile.highlight = spec.valid ? 'valid' : 'invalid';
       if (changed) {
-        tile.velocityY = Math.max(tile.velocityY, spec.valid ? 4.4 : 2.2);
+        tile.velocityY = Math.max(tile.velocityY, spec.valid ? 4.2 : 2.1);
       }
     }
 
     const mode = spec.valid ? 'valid' : 'invalid';
     const center = resonatorCenterLocal(spec.row, spec.col, spec.size, spec.orientation);
-    center.y = 0.32;
+    center.y = 0.24;
     const yaw = orientationToYaw(spec.orientation);
 
     if (!this.previewHandle || this.previewHandle.type !== spec.type) {
@@ -721,6 +771,7 @@ export class BoardView {
       this.previewHandle.targetPosition.copy(center);
       this.previewHandle.currentYaw = yaw;
       this.previewHandle.targetYaw = yaw;
+      this.previewHandle.pivot.rotation.y = yaw;
       this.previewLayer.add(this.previewHandle.group);
     } else {
       this.previewHandle.setMode(mode);
@@ -732,20 +783,19 @@ export class BoardView {
     }
   }
 
-  setGhostCursor(coord: GridCoord | null): void {
+  setGhostCursor(coord: GridCoord | null, size = 1): void {
     this.ghostCoord = coord;
     if (!coord) {
-      this.ghostVisible = false;
-      this.ghostReticle.visible = false;
+      this.ghostReticle.hide();
       return;
     }
     const pos = tileLocalPosition(coord.row, coord.col);
-    this.ghostTargetPos.set(pos.x, 0.36, pos.z);
-    if (!this.ghostVisible) {
-      this.ghostReticle.position.copy(this.ghostTargetPos);
-      this.ghostVisible = true;
-      this.ghostReticle.visible = true;
+    if (size === 2) {
+      this.scratchPos.set(pos.x + TILE_STEP / 2, 0.08, pos.z + TILE_STEP / 2);
+    } else {
+      this.scratchPos.set(pos.x, this.tileGrid.heightAt(coord.row, coord.col) + 0.08, pos.z);
     }
+    this.ghostReticle.show(this.scratchPos, { size });
   }
 
   applyWaveImpulse(originRow: number, originCol: number, strength: number, radius: number, colorHex: number): void {
@@ -756,42 +806,52 @@ export class BoardView {
     this.tileGrid.bounceCell(row, col, velocity, colorHex);
   }
 
-  update(time: number, dt: number, reducedMotion: boolean): void {
-    const ghostRow = this.ghostVisible && this.ghostCoord ? this.ghostCoord.row : -1;
-    const ghostCol = this.ghostVisible && this.ghostCoord ? this.ghostCoord.col : -1;
+  update(time: number, dt: number, realDt: number, reducedMotion: boolean): void {
+    // Smooth layout & show/hide transition (keeps hidden boards cleanly offscreen)
+    const layoutK = 1 - Math.exp(-realDt * 6.5);
+    this.shown += (this.showGoal - this.shown) * layoutK;
+    this.group.visible = this.shown > 0.02;
+    if (!this.group.visible) return;
+
+    this.group.position.x = THREE.MathUtils.lerp(this.group.position.x, this.goalPos.x, layoutK);
+    this.group.position.z = THREE.MathUtils.lerp(this.group.position.z, this.goalPos.z, layoutK);
+    this.group.position.y = this.goalPos.y - (1 - this.shown) * 6.5;
+    this.group.scale.setScalar(0.62 + 0.38 * this.shown);
+
+    const ghostRow = this.ghostReticle.isActive() && this.ghostCoord ? this.ghostCoord.row : -1;
+    const ghostCol = this.ghostReticle.isActive() && this.ghostCoord ? this.ghostCoord.col : -1;
     this.tileGrid.update(time, dt, reducedMotion, this.activeTurnBoost, ghostRow, ghostCol);
 
-    for (const handle of this.resonators.values()) {
-      handle.update(time, dt);
+    for (const entry of this.resonators.values()) {
+      entry.handle.baseY = this.averageTileHeight(entry.data);
+      entry.handle.update(time, dt);
     }
     this.previewHandle?.update(time, dt);
+
     for (const holo of this.holograms.values()) {
-      holo.update(time);
+      holo.update(time, this.averageTileHeight(holo.data));
     }
 
-    if (this.hoverReticle.visible) {
-      const pulse = 1 + Math.sin(time * 9) * 0.045;
-      this.hoverReticle.scale.setScalar(pulse);
+    // Animate flickering hit embers
+    if (!reducedMotion) {
+      for (const e of this.embers.values()) {
+        const f = 0.78 + 0.24 * Math.sin(time * 19 + e.seed) + Math.cos(time * 31 + e.seed) * 0.1;
+        e.flame.scale.set(f, 0.82 + 0.36 * Math.sin(time * 11 + e.seed), f);
+        e.core.rotation.y = time * 3.4 + e.seed;
+      }
     }
-    if (this.scanReticle.visible) {
-      const pulse = 1 + Math.sin(time * 7) * 0.025;
-      this.scanReticle.scale.setScalar(pulse);
-    }
-    if (this.ghostVisible) {
-      this.ghostReticle.position.lerp(this.ghostTargetPos, Math.min(1, dt * 15));
-      this.ghostReticle.rotation.y = time * 1.4;
-      const pulse = 1 + Math.sin(time * 11) * 0.08;
-      this.ghostReticle.scale.setScalar(pulse);
-    }
+
+    this.targetReticle.update(time, realDt, reducedMotion);
+    this.ghostReticle.update(time, realDt, reducedMotion);
 
     if (this.cloakMesh.visible) {
       (this.cloakMesh.material as THREE.MeshBasicMaterial).opacity = 0.1 + Math.sin(time * 3.1) * 0.035;
     }
 
-    // Active board perimeter glows cleanly without over-blooming
-    const turnPulse = this.activeTurnBoost > 0 ? 0.5 + Math.sin(time * 3.2) * 0.5 : 0;
-    this.rimLineMat.opacity = 0.44 + this.activeTurnBoost * (0.28 + turnPulse * 0.12);
-    this.rimGlowMat.opacity = 0.16 + this.activeTurnBoost * (0.24 + turnPulse * 0.12);
+    // Perimeter neon rail gently emphasizes the active turn board without washing out rulers
+    const turnPulse = this.activeTurnBoost > 0 && !reducedMotion ? 0.5 + Math.sin(time * 3.0) * 0.5 : 0;
+    const railScale = 0.92 + this.activeTurnBoost * (0.36 + turnPulse * 0.14);
+    this.rimRailMat.color.copy(this.accentColor).multiplyScalar(railScale);
   }
 
   dispose(): void {
@@ -800,15 +860,20 @@ export class BoardView {
         this.clearCellMarker(this.tileGrid.cells[row]![col]!);
       }
     }
-    this.tileGrid.dispose();
-    this.captionMat.map?.dispose();
-    for (const tex of this.ownedTextures) tex.dispose();
-    for (const geo of this.ownedGeometries) geo.dispose();
-    for (const mat of this.ownedMaterials) mat.dispose();
-    for (const fn of this.extraDisposers) fn();
-    for (const h of this.resonators.values()) h.dispose();
-    this.previewHandle?.dispose();
+    for (const entry of this.resonators.values()) entry.handle.dispose();
+    this.resonators.clear();
     for (const holo of this.holograms.values()) holo.dispose();
+    this.holograms.clear();
     for (const scan of this.scanOverlays.values()) scan.dispose();
+    this.scanOverlays.clear();
+    this.previewHandle?.dispose();
+    this.targetReticle.dispose();
+    this.ghostReticle.dispose();
+    this.tileGrid.dispose();
+    for (const fn of this.extraDisposers) fn();
+    for (const g of this.ownedGeometries) g.dispose();
+    for (const m of this.ownedMaterials) m.dispose();
+    for (const t of this.ownedTextures) t.dispose();
+    this.captionMat.map?.dispose();
   }
 }

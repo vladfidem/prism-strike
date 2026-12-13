@@ -8,6 +8,7 @@ export interface ArenaEnvironment {
   bokehPoints: THREE.Points;
   update: (
     time: number,
+    dt: number,
     selfBoardPos: THREE.Vector3,
     enemyBoardPos: THREE.Vector3,
     reducedMotion: boolean,
@@ -22,7 +23,7 @@ function buildNeonStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   pmrem.compileEquirectangularShader();
 
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x050916);
+  envScene.background = new THREE.Color(0x05030c);
 
   const panels: Array<{
     pos: [number, number, number];
@@ -31,17 +32,15 @@ function buildNeonStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
     color: [number, number, number];
   }> = [
     // Cool overhead studio softbox
-    { pos: [0, 12, 2], rot: [Math.PI / 2, 0, 0], scale: [18, 12, 1], color: [1.5, 2.0, 2.9] },
+    { pos: [0, 12, 2], rot: [Math.PI / 2, 0, 0], scale: [18, 12, 1], color: [1.3, 1.8, 2.7] },
     // Cyan key rim panel (left / self side)
-    { pos: [-13, 4.5, 2], rot: [0, Math.PI / 2, 0], scale: [14, 7, 1], color: [0.35, 2.7, 3.1] },
+    { pos: [-13, 4.5, 2], rot: [0, Math.PI / 2, 0], scale: [14, 7, 1], color: [0.25, 2.6, 3.0] },
     // Magenta key rim panel (right / enemy side)
-    { pos: [13, 4.5, -1], rot: [0, -Math.PI / 2, 0], scale: [14, 7, 1], color: [3.1, 0.35, 1.55] },
+    { pos: [13, 4.5, -1], rot: [0, -Math.PI / 2, 0], scale: [14, 7, 1], color: [3.0, 0.25, 1.85] },
     // Crisp rear horizon accent strip
-    { pos: [0, 3.5, -14], rot: [0, 0, 0], scale: [24, 2.2, 1], color: [0.85, 1.25, 2.4] },
-    // Subtle warm solar specular kicker for golden highlights
-    { pos: [3, 9, 10], rot: [Math.PI / 3, 0, 0], scale: [6, 1.8, 1], color: [1.8, 1.45, 0.55] },
+    { pos: [0, 3.5, -14], rot: [0, 0, 0], scale: [24, 2.2, 1], color: [0.75, 1.15, 2.3] },
     // Deep indigo bounce floor
-    { pos: [0, -8, 0], rot: [-Math.PI / 2, 0, 0], scale: [30, 30, 1], color: [0.06, 0.1, 0.24] },
+    { pos: [0, -8, 0], rot: [-Math.PI / 2, 0, 0], scale: [30, 30, 1], color: [0.05, 0.06, 0.18] },
   ];
 
   const planeGeo = new THREE.PlaneGeometry(1, 1);
@@ -92,51 +91,43 @@ const HORIZON_FRAG = /* glsl */ `
   void main() {
     vec2 xz = vWorldPos.xz;
     float dist = length(xz);
-    float radialFade = smoothstep(56.0, 7.5, dist);
+    float radialFade = smoothstep(58.0, 8.0, dist);
     if (radialFade <= 0.002) discard;
 
-    float minor = gridLine(xz, 1.04, 1.05) * 0.26;
-    float major = gridLine(xz, 5.2, 1.35) * 0.58;
+    float minor = gridLine(xz, 1.85, 1.0) * 0.24;
+    float major = gridLine(xz, 5.55, 1.2) * 0.48;
     float lines = clamp(minor + major, 0.0, 1.0);
 
-    // Dual arena glow pools beneath self (cyan) and enemy (magenta) boards
+    // Subtle spatial cyan-to-magenta gradient plus board glow pools
     float dSelf = length(xz - uSelfCenter);
     float dEnemy = length(xz - uEnemyCenter);
-    float selfGlow = exp(-dSelf * 0.135);
-    float enemyGlow = exp(-dEnemy * 0.135);
+    float selfGlow = exp(-dSelf * 0.14);
+    float enemyGlow = exp(-dEnemy * 0.14);
 
-    vec3 baseLine = vec3(0.14, 0.30, 0.56);
-    vec3 cyanTint = vec3(0.18, 0.94, 1.0);
-    vec3 magentaTint = vec3(1.0, 0.18, 0.56);
+    vec3 cyanTint = vec3(0.07, 0.92, 1.0);
+    vec3 magentaTint = vec3(1.0, 0.17, 0.84);
+    vec3 baseGrad = mix(cyanTint, magentaTint, smoothstep(-18.0, 18.0, xz.x - xz.y * 0.35));
 
-    // Subtle slow radial telemetry pulse
-    float pulseRadius = mod(uTime * 3.8, 38.0);
-    float pulseBand = exp(-pow((dist - pulseRadius) * 0.36, 2.0)) * 0.34;
+    float pulse = 0.65 + 0.35 * sin(dist * 0.32 - uTime * 1.35);
+    vec3 gridCol = baseGrad * (0.34 * pulse)
+      + cyanTint * (selfGlow * 0.42)
+      + magentaTint * (enemyGlow * 0.42);
 
-    vec3 gridCol = baseLine
-      + cyanTint * (selfGlow * 0.72)
-      + magentaTint * (enemyGlow * 0.72)
-      + vec3(0.45, 0.78, 1.0) * pulseBand;
+    vec3 floorGlow = cyanTint * (selfGlow * 0.04) + magentaTint * (enemyGlow * 0.04);
+    vec3 finalCol = (gridCol * lines + floorGlow) * radialFade;
 
-    // Soft ambient deck reflection pool between grid lines
-    vec3 floorGlow = cyanTint * (selfGlow * 0.085) + magentaTint * (enemyGlow * 0.085);
-
-    vec3 finalCol = gridCol * lines + floorGlow;
-    float alpha = clamp((lines * 0.72 + (selfGlow + enemyGlow) * 0.18) * radialFade, 0.0, 0.92);
-
-    gl_FragColor = vec4(finalCol, alpha);
+    gl_FragColor = vec4(finalCol, 1.0);
   }
 `;
 
-function createBokehGeometry(count: number): THREE.BufferGeometry {
+function createDustGeometry(count: number): { geo: THREE.BufferGeometry; speeds: Float32Array } {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
-  const c1 = new THREE.Color(0x2ef2ff);
-  const c2 = new THREE.Color(0xff2d8d);
-  const c3 = new THREE.Color(0xb8d8ff);
-  const c4 = new THREE.Color(0xffd644);
+  const speeds = new Float32Array(count);
+  const c1 = new THREE.Color(0x12f2ff);
+  const c2 = new THREE.Color(0xff2bd6);
+  const tmp = new THREE.Color();
 
-  // Deterministic pseudo-random distribution for clean visual balance
   let seed = 9001;
   const rnd = () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -145,18 +136,21 @@ function createBokehGeometry(count: number): THREE.BufferGeometry {
 
   for (let i = 0; i < count; i += 1) {
     positions[i * 3] = (rnd() - 0.5) * 62;
-    positions[i * 3 + 1] = -2.1 + rnd() * 14.5;
-    positions[i * 3 + 2] = (rnd() - 0.5) * 48;
-    const pick = i % 11 === 0 ? c4 : i % 5 === 0 ? c1 : i % 7 === 0 ? c2 : c3;
-    colors[i * 3] = pick.r;
-    colors[i * 3 + 1] = pick.g;
-    colors[i * 3 + 2] = pick.b;
+    positions[i * 3 + 1] = -2.8 + rnd() * 14.5;
+    positions[i * 3 + 2] = (rnd() - 0.5) * 50;
+    speeds[i] = 0.12 + (i % 7) * 0.032;
+    tmp.copy(c1).lerp(c2, rnd());
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', posAttr);
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geo;
+  return { geo, speeds };
 }
 
 export function createArenaEnvironment(
@@ -166,15 +160,16 @@ export function createArenaEnvironment(
 ): ArenaEnvironment {
   let envMap = buildNeonStudioEnvMap(renderer);
   scene.environment = envMap;
-  scene.environmentIntensity = 0.95;
+  scene.environmentIntensity = 0.72;
 
-  const gridGeo = new THREE.PlaneGeometry(124, 124);
+  const gridGeo = new THREE.PlaneGeometry(148, 148);
   gridGeo.rotateX(-Math.PI / 2);
   const gridMat = new THREE.ShaderMaterial({
     vertexShader: HORIZON_VERT,
     fragmentShader: HORIZON_FRAG,
     transparent: true,
     depthWrite: false,
+    blending: THREE.AdditiveBlending,
     uniforms: {
       uTime: { value: 0 },
       uSelfCenter: { value: new THREE.Vector2(-7.05, 0.5) },
@@ -182,23 +177,23 @@ export function createArenaEnvironment(
     },
   });
   const horizonGrid = new THREE.Mesh(gridGeo, gridMat);
-  horizonGrid.position.y = -2.45;
+  horizonGrid.position.y = -3.0;
   horizonGrid.renderOrder = -1;
   scene.add(horizonGrid);
 
   const particleTex = createSoftParticleTexture();
-  let bokehGeo = createBokehGeometry(profile.starCount);
+  let dust = createDustGeometry(profile.starCount);
   const bokehMat = new THREE.PointsMaterial({
-    size: 0.34,
+    size: 0.22,
     map: particleTex,
     vertexColors: true,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.58,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     sizeAttenuation: true,
   });
-  const bokehPoints = new THREE.Points(bokehGeo, bokehMat);
+  const bokehPoints = new THREE.Points(dust.geo, bokehMat);
   scene.add(bokehPoints);
 
   let currentStarCount = profile.starCount;
@@ -209,22 +204,30 @@ export function createArenaEnvironment(
     },
     horizonGrid,
     bokehPoints,
-    update(time, selfBoardPos, enemyBoardPos, reducedMotion) {
+    update(time, dt, selfBoardPos, enemyBoardPos, reducedMotion) {
       gridMat.uniforms.uTime!.value = reducedMotion ? 0 : time;
       (gridMat.uniforms.uSelfCenter!.value as THREE.Vector2).set(selfBoardPos.x, selfBoardPos.z);
       (gridMat.uniforms.uEnemyCenter!.value as THREE.Vector2).set(enemyBoardPos.x, enemyBoardPos.z);
       if (!reducedMotion) {
-        bokehPoints.rotation.y = time * 0.015;
-        bokehPoints.position.y = Math.sin(time * 0.35) * 0.14;
+        const posAttr = dust.geo.attributes.position as THREE.BufferAttribute;
+        const arr = posAttr.array as Float32Array;
+        const speeds = dust.speeds;
+        for (let i = 0; i < currentStarCount; i += 1) {
+          const i3 = i * 3;
+          arr[i3 + 1] = arr[i3 + 1]! + dt * speeds[i]!;
+          arr[i3] = arr[i3]! + Math.sin(time * 0.35 + i) * dt * 0.05;
+          if (arr[i3 + 1]! > 11.7) arr[i3 + 1] = -2.8;
+        }
+        posAttr.needsUpdate = true;
       }
     },
     applyQuality(_renderer, nextProfile) {
       if (nextProfile.starCount !== currentStarCount) {
         currentStarCount = nextProfile.starCount;
-        const nextGeo = createBokehGeometry(nextProfile.starCount);
-        bokehPoints.geometry = nextGeo;
-        bokehGeo.dispose();
-        bokehGeo = nextGeo;
+        const nextDust = createDustGeometry(nextProfile.starCount);
+        bokehPoints.geometry = nextDust.geo;
+        dust.geo.dispose();
+        dust = nextDust;
       }
     },
     rebuildEnvMap(r) {
@@ -238,7 +241,7 @@ export function createArenaEnvironment(
       envMap.dispose();
       gridGeo.dispose();
       gridMat.dispose();
-      bokehGeo.dispose();
+      dust.geo.dispose();
       bokehMat.dispose();
       particleTex.dispose();
       scene.remove(horizonGrid, bokehPoints);

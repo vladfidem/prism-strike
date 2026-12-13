@@ -87,7 +87,7 @@ export class PrismStrikeApp {
       popupsEl,
       {
         onCellHover: (side, coord) => this.handleCellHover(side, coord),
-        onCellClick: (side, coord) => this.handleCellClick(side, coord),
+        onCellClick: (side, coord, _pointerType) => this.handleCellClick(side, coord),
         onCellRightClick: (side, coord) => this.handleCellRightClick(side, coord),
         onPlacementDragStart: (coord) => this.placement.startBoardDrag(coord),
         onPlacementDragEnd: (coord) => this.placement.endDrag(coord),
@@ -727,6 +727,7 @@ export class PrismStrikeApp {
     this.arena.setOpponentGhostCursor(null);
     this.arena.clearHovers();
     this.arena.setFocusMode('victory');
+    this.arena.flashVictory();
     this.zoomLevel = this.arena.getZoom();
     this.syncSceneFromView(view, false, false);
     this.sound.setPulseState(false, 0);

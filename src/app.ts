@@ -52,7 +52,6 @@ export class PrismStrikeApp {
   private settingsOpen = false;
   private fleetPopoverSide: BoardSide | null = null;
   private leaveConfirmOpen = false;
-  private armedTouchCoord: GridCoord | null = null;
 
   // Local match state (ai & hotseat)
   private localMatch: MatchState | null = null;
@@ -99,7 +98,7 @@ export class PrismStrikeApp {
       popupsEl,
       {
         onCellHover: (side, coord) => this.handleCellHover(side, coord),
-        onCellClick: (side, coord, pointerType) => this.handleCellClick(side, coord, pointerType),
+        onCellClick: (side, coord) => this.handleCellClick(side, coord),
         onCellRightClick: (side, coord) => this.handleCellRightClick(side, coord),
         onPlacementDragStart: (coord) => this.placement.startBoardDrag(coord),
         onPlacementDragEnd: (coord) => this.placement.endDrag(coord),
@@ -226,7 +225,6 @@ export class PrismStrikeApp {
           this.sound.playRotate();
         }
         this.activeTool = nextTool;
-        this.armedTouchCoord = null;
         this.refreshEnemyHover();
         this.renderHud();
       },
@@ -437,7 +435,6 @@ export class PrismStrikeApp {
     this.peerReconnecting = false;
     this.ghostActive = false;
     this.leaveConfirmOpen = false;
-    this.armedTouchCoord = null;
     this.activeTool = 'fire';
     this.settingsOpen = false;
     this.fleetPopoverSide = null;
@@ -821,7 +818,7 @@ export class PrismStrikeApp {
     }
   }
 
-  private handleCellClick(side: BoardSide, coord: GridCoord, pointerType = 'mouse'): void {
+  private handleCellClick(side: BoardSide, coord: GridCoord): void {
     this.sound.unlock();
     if (this.screen === 'placement' && side === 'self' && !this.isWaitingLanFleet()) {
       this.placement.handleCellClick(coord);
@@ -838,26 +835,6 @@ export class PrismStrikeApp {
         return;
       }
 
-      // 2-tap touch confirmation: 1st tap locks vertical laser reticle, 2nd tap on the same cell fires
-      if (pointerType === 'touch') {
-        const sameArmed =
-          this.armedTouchCoord !== null &&
-          this.armedTouchCoord.row === effCoord.row &&
-          this.armedTouchCoord.col === effCoord.col;
-        if (!sameArmed) {
-          this.armedTouchCoord = { row: effCoord.row, col: effCoord.col };
-          this.hoverEnemyCoord = effCoord;
-          this.arena.setEnemyTargetHover(effCoord, this.activeTool);
-          this.sound.playHover(effCoord.row, effCoord.col);
-          if (this.mode === 'lan') {
-            this.lan.sendHover(effCoord);
-          }
-          this.renderHud();
-          return;
-        }
-      }
-
-      this.armedTouchCoord = null;
       const action: TurnAction =
         this.activeTool === 'scan'
           ? { kind: 'scan', row: effCoord.row, col: effCoord.col }
@@ -926,7 +903,6 @@ export class PrismStrikeApp {
     this.screen = 'battle';
     this.displayedView = view;
     this.activeTool = 'fire';
-    this.armedTouchCoord = null;
     this.leaveConfirmOpen = false;
     this.arena.setFocusMode(this.mode === 'hotseat' && this.quickBattle ? 'quick-battle' : 'battle');
     this.syncSceneFromView(view, immediate);
@@ -1152,7 +1128,6 @@ export class PrismStrikeApp {
       overdriveEnabled: this.overdriveEnabled,
       quickBattle: this.quickBattle,
       leaveConfirmOpen: this.leaveConfirmOpen,
-      touchArmed: this.armedTouchCoord !== null,
       roomCode: this.roomCode,
       joinCodeDraft: this.joinCodeDraft,
       lanInvite: this.lanInvite,

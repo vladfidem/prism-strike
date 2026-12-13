@@ -28,7 +28,7 @@ export function createNeonTubeMaterial(color: THREE.Color, intensity: number): T
       varying vec3 vViewPos;
       void main() {
         float ndotv = abs(dot(normalize(vNormalView), normalize(vViewPos)));
-        float core = pow(clamp(ndotv, 0.0, 1.0), 0.72);
+        float core = pow(clamp(ndotv, 0.0001, 1.0), 0.72);
         float alpha = smoothstep(0.02, 0.44, ndotv);
         vec3 col = mix(uColor, vec3(1.0), core * 0.16) * uIntensity * (0.48 + 0.72 * core);
         gl_FragColor = vec4(col, alpha);

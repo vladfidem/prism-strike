@@ -5,9 +5,38 @@ import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import type { ResolvedQualityProfile } from './quality';
+
+/**
+ * Resolves MsaaScenePass into the non-MSAA HDR buffer while sanitizing any NaN/Inf values
+ * before UnrealBloomPass so Apple/iOS Safari GPUs can never poison bloom mipmaps with black blocks.
+ */
+const SanitizeCopyShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec3 rgb = c.rgb;
+      if (!(rgb.r >= 0.0)) rgb.r = 0.0;
+      if (!(rgb.g >= 0.0)) rgb.g = 0.0;
+      if (!(rgb.b >= 0.0)) rgb.b = 0.0;
+      rgb = min(rgb, vec3(32.0));
+      gl_FragColor = vec4(rgb, clamp(c.a, 0.0, 1.0));
+    }
+  `,
+};
 
 /**
  * Renders the 3D scene into a dedicated hardware-MSAA render target and resolves it ONCE
@@ -35,12 +64,12 @@ class MsaaScenePass extends Pass {
       depthBuffer: true,
       stencilBuffer: false,
     });
-    const uniforms = THREE.UniformsUtils.clone(CopyShader.uniforms);
+    const uniforms = THREE.UniformsUtils.clone(SanitizeCopyShader.uniforms);
     uniforms.tDiffuse!.value = this.msaaTarget.texture;
     this.copyMaterial = new THREE.ShaderMaterial({
       uniforms,
-      vertexShader: CopyShader.vertexShader,
-      fragmentShader: CopyShader.fragmentShader,
+      vertexShader: SanitizeCopyShader.vertexShader,
+      fragmentShader: SanitizeCopyShader.fragmentShader,
       depthTest: false,
       depthWrite: false,
       blending: THREE.NoBlending,
@@ -118,9 +147,9 @@ const ChromaticVignetteShader = {
       if (uAmount > 0.001) {
         vec2 dir = centered / max(r, 0.0001);
         float ca = uAmount * (0.0008 + r * r * 0.022);
-        color.r = texture2D(tDiffuse, vUv + dir * ca).r;
+        color.r = texture2D(tDiffuse, clamp(vUv + dir * ca, 0.0, 1.0)).r;
         color.g = texture2D(tDiffuse, vUv).g;
-        color.b = texture2D(tDiffuse, vUv - dir * ca).b;
+        color.b = texture2D(tDiffuse, clamp(vUv - dir * ca, 0.0, 1.0)).b;
       } else {
         color = texture2D(tDiffuse, vUv).rgb;
       }

@@ -211,9 +211,10 @@ export class CameraRig {
     if (this.focusMode === 'placement') {
       // Frame BOTH the player's defense grid AND the physical 3D resonator tray
       if (portrait) {
-        // Own board sits at bottom (z = +4.35), 3D tray sits above (z = -6.55); frame cleanly between top HUD & bottom dock
-        this.scratchCenter.set(0, 0, THREE.MathUtils.lerp(2.2, 1.55, td));
-        this.computeFitSpan(THREE.MathUtils.lerp(14.8, 15.2, td), THREE.MathUtils.lerp(26.2, 35.6, td), this.scratchCenter, 0.35);
+        // Own board sits at bottom (z = +4.35), 3D tray sits above (z = -6.55).
+        // Shift look target toward +Z so both lift into the upper free space and row 10 stays well above the mobile bottom dock (incl. iOS Safari chrome).
+        this.scratchCenter.set(0, 0, THREE.MathUtils.lerp(3.9, 3.05, td));
+        this.computeFitSpan(THREE.MathUtils.lerp(15.4, 15.6, td), THREE.MathUtils.lerp(29.8, 37.8, td), this.scratchCenter, 0.3);
       } else {
         this.scratchCenter.set(-0.55, 0, THREE.MathUtils.lerp(0.55, 0.65, td));
         this.computeFitSpan(THREE.MathUtils.lerp(30.2, 27.8, td), THREE.MathUtils.lerp(15.6, 17.6, td), this.scratchCenter, 0);

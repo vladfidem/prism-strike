@@ -537,7 +537,6 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
       <div class="turn-pill-stack">
         <div class="turn-pill ${snap.isEnemyTurnTone ? 'turn-pill--enemy' : ''}">${escapeHtml(snap.turnText)}</div>
         ${combo >= 2 && isMyTurn ? `<div class="combo-chip">${escapeHtml(t.popupChain(combo))}</div>` : ''}
-        ${snap.touchArmed && isMyTurn ? `<div class="touch-chip">${escapeHtml(t.touchConfirmHint)}</div>` : ''}
         ${snap.ghostActive ? `<div class="ghost-chip">${escapeHtml(t.ghostLock)}</div>` : ''}
         ${snap.reconnecting ? `<div class="reconnect-chip">${escapeHtml(t.reconnectingNotice)}</div>` : ''}
         ${snap.peerReconnecting ? `<div class="reconnect-chip">${escapeHtml(t.peerReconnectingNotice)}</div>` : ''}

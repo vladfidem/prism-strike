@@ -85,17 +85,20 @@ function makeAdditiveMat(color: THREE.Color, opacity = 1): THREE.MeshBasicMateri
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
+    fog: false,
     side: THREE.DoubleSide,
   });
 }
 
-/** Custom GLSL plasma impact column with scrolling energy bands & radial filaments. */
+/** Custom GLSL plasma impact column with scrolling energy bands & radial filaments (NaN-safe for iOS Metal/Safari). */
 function createPlasmaColumnMaterial(colorHex: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+    toneMapped: false,
+    fog: false,
     uniforms: {
       uColor: { value: hdrColor(colorHex, 3.0) },
       uT: { value: 0 },
@@ -114,10 +117,13 @@ function createPlasmaColumnMaterial(colorHex: number): THREE.ShaderMaterial {
       uniform float uAlpha;
       varying vec2 vUv;
       void main() {
-        float fade = pow(1.0 - vUv.y, 1.6);
+        // Clamp base strictly > 0 before pow() to avoid NaN on iOS Safari / Apple GPU HalfFloat bloom targets
+        float t = clamp(1.0 - vUv.y, 0.0001, 1.0);
+        float fade = pow(t, 1.6) * smoothstep(1.0, 0.96, vUv.y);
         float bands = 0.65 + 0.35 * sin(vUv.y * 40.0 - uT * 30.0);
         float edge = 0.55 + 0.45 * sin(vUv.x * 6.2831 * 3.0 + uT * 8.0);
-        gl_FragColor = vec4(uColor * fade * bands * edge * uAlpha, 1.0);
+        vec3 col = max(uColor * fade * bands * edge * max(uAlpha, 0.0), vec3(0.0));
+        gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
@@ -182,6 +188,7 @@ export class ArenaVfx {
     this.shardMat = new THREE.MeshBasicMaterial({
       side: THREE.DoubleSide,
       toneMapped: false,
+      fog: false,
     });
     this.shardInstanced = new THREE.InstancedMesh(this.shardGeo, this.shardMat, MAX_SHARD_POOL);
     this.shardInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

@@ -37,7 +37,6 @@ export interface HudSnapshot {
   overdriveEnabled: boolean;
   quickBattle: boolean;
   leaveConfirmOpen: boolean;
-  touchArmed: boolean;
   roomCode: string;
   joinCodeDraft: string;
   lanInvite: LanInviteInfo | null;

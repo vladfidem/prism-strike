@@ -58,6 +58,15 @@ export class CameraRig {
     }
   }
 
+  /** World placement coordinates for the 3D resonator staging tray (replaces enemy board slot during placement). */
+  getTrayTarget(outTray: THREE.Vector3): void {
+    if (this.isPortrait()) {
+      outTray.set(0, 0, 4.9);
+    } else {
+      outTray.set(6.55, 0, 0.25);
+    }
+  }
+
   setViewport(width: number, height: number): boolean {
     if (!this.isValidViewport(width, height)) return false;
     this.width = width;
@@ -151,12 +160,13 @@ export class CameraRig {
     const portrait = this.isPortrait();
 
     if (this.focusMode === 'placement') {
+      // Frame BOTH the player's defense grid AND the physical 3D resonator tray
       if (portrait) {
-        this.scratchCenter.set(0, 0, -7.1 + 1.45);
-        this.computeFitSpan(15.6, 14.4, this.scratchCenter, 0.15);
+        this.scratchCenter.set(0, 0, -0.6);
+        this.computeFitSpan(15.2, 25.8, this.scratchCenter, 0.45);
       } else {
-        this.scratchCenter.set(-7.05, 0, 0.5 + 0.9);
-        this.computeFitSpan(15.6, 13.4, this.scratchCenter, -0.1);
+        this.scratchCenter.set(-0.35, 0, 1.15);
+        this.computeFitSpan(29.8, 15.6, this.scratchCenter, 0);
       }
       return { pos: this.desiredPos, look: this.desiredLook };
     }
@@ -173,12 +183,13 @@ export class CameraRig {
     }
 
     if (this.focusMode === 'lobby') {
+      // Shift desktop look target left so BOTH showcase boards sit cleanly to the right of the left lobby panel
       if (portrait) {
         this.scratchCenter.set(0, 0, -0.8);
         this.computeFitSpan(15.8, 22.8, this.scratchCenter, 0.5);
       } else {
-        this.scratchCenter.set(-4.95, -0.15, 0.35);
-        this.computeFitSpan(33.2, 16.4, this.scratchCenter, -0.8);
+        this.scratchCenter.set(-7.6, -0.1, 0.45);
+        this.computeFitSpan(37.5, 18.2, this.scratchCenter, -0.6);
       }
       return { pos: this.desiredPos, look: this.desiredLook };
     }
@@ -186,13 +197,10 @@ export class CameraRig {
     // Standard side-by-side (desktop) or stacked (portrait) battle & victory with gentle turn focus
     const zoomExtra = Math.max(0, this.zoomCurrent - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM);
     if (portrait) {
-      // Portrait: enemy is at +7.1 (bottom/closer), self is at -7.1 (top).
-      // Positive turnFocusCurrent (+1 = enemy) gently shifts toward +Z (bottom target board).
       const biasZ = this.turnFocusCurrent * (1.7 + zoomExtra * 1.45);
       this.scratchCenter.set(0, 0, 0.35 + biasZ);
       this.computeFitSpan(15.6, 28.0, this.scratchCenter, 0.45);
     } else {
-      // Gentle ~22-25% shift along X toward active board, keeping both boards clearly visible
       const biasX = this.turnFocusCurrent * (1.8 + zoomExtra * 1.75);
       const biasZ = -this.turnFocusCurrent * 0.14;
       this.scratchCenter.set(-0.15 + biasX, 0, 0.35 + biasZ);
@@ -210,7 +218,6 @@ export class CameraRig {
   }
 
   update(camera: THREE.PerspectiveCamera, simTime: number, dt: number, reducedMotion: boolean): void {
-    // Frame-rate independent exponential smoothing for 60Hz & 120Hz displays
     const targetBias = this.turnFocus === 'enemy' ? 1 : this.turnFocus === 'self' ? -1 : 0;
     const focusAlpha = 1 - Math.exp(-2.8 * dt);
     const zoomAlpha = 1 - Math.exp(-7.5 * dt);
@@ -239,11 +246,14 @@ export class CameraRig {
     let shakeX = 0;
     let shakeY = 0;
     let shakeZ = 0;
+    let shakeRoll = 0;
     if (this.shakeIntensity > 0.004) {
-      this.shakeIntensity *= Math.pow(0.015, dt);
-      shakeX = (Math.random() - 0.5) * this.shakeIntensity * 1.6;
-      shakeY = (Math.random() - 0.5) * this.shakeIntensity * 1.1;
-      shakeZ = (Math.random() - 0.5) * this.shakeIntensity * 1.2;
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.65);
+      const s = this.shakeIntensity * this.shakeIntensity;
+      shakeX = Math.sin(simTime * 61.3) * 0.65 * s;
+      shakeY = Math.sin(simTime * 47.9 + 1.3) * 0.55 * s;
+      shakeZ = Math.sin(simTime * 43.7 + 0.7) * 0.45 * s;
+      shakeRoll = Math.sin(simTime * 37.0) * 0.018 * s;
     } else {
       this.shakeIntensity = 0;
     }
@@ -254,5 +264,8 @@ export class CameraRig {
       this.posCurrent.z + shakeZ,
     );
     camera.lookAt(this.lookCurrent);
+    if (shakeRoll !== 0) {
+      camera.rotateZ(shakeRoll);
+    }
   }
 }

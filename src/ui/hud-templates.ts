@@ -1,3 +1,4 @@
+import type { BotDifficulty } from '../game/ai';
 import {
   OVERDRIVE_MAX,
   RESONATOR_CATALOG,
@@ -159,14 +160,55 @@ export function renderUtilities(
   `;
 }
 
+function renderLeaveConfirmModal(snap: HudSnapshot, t: Dictionary): string {
+  if (!snap.leaveConfirmOpen) return '';
+  const title = snap.mode === 'lan' ? t.leaveConfirmLanTitle : t.leaveConfirmTitle;
+  return `
+    <div class="modal-backdrop hud-interactive" data-action="cancel-leave" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+      <div class="modal-card" onclick="event.stopPropagation()">
+        <h3>${escapeHtml(title)}</h3>
+        <p>${escapeHtml(t.leaveConfirmBody)}</p>
+        <div class="card-actions">
+          <button type="button" class="btn btn--magenta" data-action="confirm-leave">${escapeHtml(t.leaveConfirmYes)}</button>
+          <button type="button" class="btn btn--primary" data-action="cancel-leave">${escapeHtml(t.leaveConfirmNo)}</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderShutterBars(): string {
+  return `<div class="curtain-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>`;
+}
+
 export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
+  const levels: BotDifficulty[] = ['cadet', 'operator', 'architect'];
   return `
     <p class="brand-tagline">${escapeHtml(t.tagline)}</p>
     <div class="mode-list">
-      <button type="button" class="mode-btn" data-action="start-ai">
-        <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
-        <span class="mode-btn__hint">${escapeHtml(t.modeAiHint)}</span>
-      </button>
+      <div class="bot-mode-group">
+        <button type="button" class="mode-btn" data-action="start-ai">
+          <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
+          <span class="mode-btn__hint">${escapeHtml(t.botDifficultyBlurb[snap.botDifficulty])}</span>
+        </button>
+        <div class="bot-level-bar" role="radiogroup" aria-label="${escapeHtml(t.botDifficultyLabel)}">
+          ${levels
+            .map(
+              (lvl) => `
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked="${snap.botDifficulty === lvl ? 'true' : 'false'}"
+                  class="bot-level-btn ${snap.botDifficulty === lvl ? 'is-active' : ''}"
+                  data-set-bot-difficulty="${lvl}"
+                >
+                  ${escapeHtml(t.botDifficultyName[lvl])}
+                </button>
+              `,
+            )
+            .join('')}
+        </div>
+      </div>
       <button type="button" class="mode-btn mode-btn--hotseat" data-action="start-hotseat">
         <span class="mode-btn__title">${escapeHtml(t.modeHotseat)}</span>
         <span class="mode-btn__hint">${escapeHtml(t.modeHotseatHint)}</span>
@@ -308,6 +350,7 @@ export function renderPlacementScreen(snap: HudSnapshot, t: Dictionary): string 
         </button>
       </div>
     </section>
+    ${renderLeaveConfirmModal(snap, t)}
   `;
 }
 
@@ -316,7 +359,8 @@ export function renderHandoffScreen(snap: HudSnapshot, t: Dictionary): string {
     <header class="top-bar top-bar--lobby">
       ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: false })}
     </header>
-    <div class="curtain-overlay hud-interactive">
+    <div class="curtain-overlay curtain-overlay--shutter hud-interactive">
+      ${renderShutterBars()}
       <div class="curtain-card">
         <h2>${escapeHtml(t.handoffTitle(snap.handoffTargetLabel))}</h2>
         <p>${escapeHtml(t.handoffPlacementBody)}</p>
@@ -325,6 +369,7 @@ export function renderHandoffScreen(snap: HudSnapshot, t: Dictionary): string {
         </button>
       </div>
     </div>
+    ${renderLeaveConfirmModal(snap, t)}
   `;
 }
 
@@ -350,7 +395,8 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
     `;
   } else if (snap.shieldTargetLabel) {
     overlayHtml = `
-      <div class="curtain-overlay curtain-overlay--shield hud-interactive" data-shield-key="${snap.shieldKey}">
+      <div class="curtain-overlay curtain-overlay--shield curtain-overlay--shutter hud-interactive" data-shield-key="${snap.shieldKey}">
+        ${renderShutterBars()}
         <div class="curtain-card">
           <h2>${escapeHtml(t.shieldTitle(snap.shieldTargetLabel))}</h2>
           <div class="shield-progress"><div class="shield-progress__bar"></div></div>
@@ -426,6 +472,7 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
       <div class="turn-pill-stack">
         <div class="turn-pill ${snap.isEnemyTurnTone ? 'turn-pill--enemy' : ''}">${escapeHtml(snap.turnText)}</div>
         ${combo >= 2 && isMyTurn ? `<div class="combo-chip">${escapeHtml(t.popupChain(combo))}</div>` : ''}
+        ${snap.touchArmed && isMyTurn ? `<div class="touch-chip">${escapeHtml(t.touchConfirmHint)}</div>` : ''}
         ${snap.ghostActive ? `<div class="ghost-chip">${escapeHtml(t.ghostLock)}</div>` : ''}
         ${snap.reconnecting ? `<div class="reconnect-chip">${escapeHtml(t.reconnectingNotice)}</div>` : ''}
         ${snap.peerReconnecting ? `<div class="reconnect-chip">${escapeHtml(t.peerReconnectingNotice)}</div>` : ''}
@@ -503,5 +550,6 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
       ${snap.screen === 'battle' ? renderZoomControls(snap.zoom, t, 'zoom-bar--desktop') : ''}
     </footer>
     ${overlayHtml}
+    ${renderLeaveConfirmModal(snap, t)}
   `;
 }

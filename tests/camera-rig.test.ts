@@ -84,4 +84,22 @@ describe('CameraRig turn focus, zoom, and viewport resilience', () => {
     expect(Number.isFinite(rig.posCurrent.y)).toBe(true);
     expect(Number.isFinite(rig.posCurrent.z)).toBe(true);
   });
+
+  it('positions the 3D placement tray beside self board on desktop and below it on portrait', () => {
+    const desktopRig = new CameraRig(1280, 800);
+    const selfD = new THREE.Vector3();
+    const enemyD = new THREE.Vector3();
+    const trayD = new THREE.Vector3();
+    desktopRig.getBoardTargets(selfD, enemyD);
+    desktopRig.getTrayTarget(trayD);
+    expect(trayD.x).toBeGreaterThan(selfD.x + 8);
+
+    const portraitRig = new CameraRig(390, 844);
+    const selfP = new THREE.Vector3();
+    const enemyP = new THREE.Vector3();
+    const trayP = new THREE.Vector3();
+    portraitRig.getBoardTargets(selfP, enemyP);
+    portraitRig.getTrayTarget(trayP);
+    expect(trayP.z).toBeGreaterThan(selfP.z + 8);
+  });
 });

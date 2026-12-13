@@ -1,3 +1,4 @@
+import type { BotDifficulty } from '../game/ai';
 import type {
   ClientMatchView,
   GameMode,
@@ -30,8 +31,11 @@ export interface HudSnapshot {
   fleetPopoverSide: BoardSide | null;
   zoom: number;
   mode: GameMode;
+  botDifficulty: BotDifficulty;
   overdriveEnabled: boolean;
   quickBattle: boolean;
+  leaveConfirmOpen: boolean;
+  touchArmed: boolean;
   roomCode: string;
   joinCodeDraft: string;
   lanInvite: LanInviteInfo | null;
@@ -71,6 +75,9 @@ export interface HudActions {
   onZoomReset: () => void;
   onToggleMute: () => void;
   onLeaveToLobby: () => void;
+  onConfirmLeave: () => void;
+  onCancelLeave: () => void;
+  onSetBotDifficulty: (difficulty: BotDifficulty) => void;
   onStartAi: () => void;
   onStartHotseat: () => void;
   onOpenLan: () => void;
@@ -161,9 +168,15 @@ export class HudView {
     const target = e.target;
     if (!(target instanceof Element)) return;
     const btn = target.closest<HTMLElement>(
-      '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality]',
+      '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality], [data-set-bot-difficulty]',
     );
     if (!btn) return;
+
+    const setBotDiff = btn.dataset.setBotDifficulty as BotDifficulty | undefined;
+    if (setBotDiff === 'cadet' || setBotDiff === 'operator' || setBotDiff === 'architect') {
+      this.actions.onSetBotDifficulty(setBotDiff);
+      return;
+    }
 
     const setLocale = btn.dataset.setLocale as Locale | undefined;
     if (setLocale === 'uk' || setLocale === 'en') {
@@ -207,6 +220,12 @@ export class HudView {
           break;
         case 'leave':
           this.actions.onLeaveToLobby();
+          break;
+        case 'confirm-leave':
+          this.actions.onConfirmLeave();
+          break;
+        case 'cancel-leave':
+          this.actions.onCancelLeave();
           break;
         case 'start-ai':
           this.actions.onStartAi();

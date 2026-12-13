@@ -27,6 +27,7 @@ import {
   type ResolvedQualityProfile,
 } from './quality';
 import { TILE_STEP } from './resonator-meshes';
+import { PlacementTray } from './placement-tray';
 import { ArenaVfx, type PopupTone } from './vfx';
 
 export type { CameraFocusMode, TurnFocusSide };
@@ -37,6 +38,8 @@ export interface ArenaCallbacks {
   onCellRightClick: (side: BoardSide, coord: GridCoord) => void;
   onPlacementDragStart: (coord: GridCoord) => boolean;
   onPlacementDragEnd: (coord: GridCoord | null) => void;
+  onTraySelect?: (type: ResonatorType) => void;
+  onTrayDragStart?: (type: ResonatorType) => void;
   onZoomChange?: (zoom: number) => void;
 }
 
@@ -49,6 +52,7 @@ export class ArenaScene {
   private readonly environment: ArenaEnvironment;
   private readonly selfBoard: BoardView;
   private readonly enemyBoard: BoardView;
+  private readonly placementTray: PlacementTray;
   private readonly vfx: ArenaVfx;
 
   private qualityPreset: QualityPreset;
@@ -59,6 +63,7 @@ export class ArenaScene {
   private readonly pointerNdc = new THREE.Vector2();
   private readonly scratchSelfTarget = new THREE.Vector3();
   private readonly scratchEnemyTarget = new THREE.Vector3();
+  private readonly scratchTrayTarget = new THREE.Vector3();
   private readonly pendingTimers = new Set<number>();
 
   private width: number;
@@ -80,6 +85,7 @@ export class ArenaScene {
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerDownSide: BoardSide | null = null;
   private pointerDownCoord: GridCoord | null = null;
+  private pointerDownTrayType: ResonatorType | null = null;
   private isDraggingPlacement = false;
   private externalDragging = false;
   private latestHoverSide: BoardSide | null = null;
@@ -103,7 +109,7 @@ export class ArenaScene {
     private readonly container: HTMLElement,
     popupContainer: HTMLElement,
     private readonly callbacks: ArenaCallbacks,
-    captions: { self: string; enemy: string },
+    captions: { self: string; enemy: string; tray?: string },
   ) {
     const initialSize = this.measureContainer();
     this.width = initialSize.w;
@@ -145,10 +151,11 @@ export class ArenaScene {
 
     const maxAniso = Math.min(this.qualityProfile.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy());
 
-    // Dual floating matrices (2 InstancedMesh draw calls per board: dark beveled tiles + HDR neon rims)
+    // Dual floating matrices + physical 3D placement staging tray
     this.selfBoard = new BoardView('self', captions.self, maxAniso);
     this.enemyBoard = new BoardView('enemy', captions.enemy, maxAniso);
-    this.scene.add(this.selfBoard.group, this.enemyBoard.group);
+    this.placementTray = new PlacementTray(captions.tray ?? 'RESONATORS', maxAniso);
+    this.scene.add(this.selfBoard.group, this.enemyBoard.group, this.placementTray.group);
     this.layoutBoards(true);
 
     this.vfx = new ArenaVfx(this.scene, popupContainer);
@@ -235,10 +242,13 @@ export class ArenaScene {
 
   private layoutBoards(instant = false): void {
     this.cameraRig.getBoardTargets(this.scratchSelfTarget, this.scratchEnemyTarget);
+    this.cameraRig.getTrayTarget(this.scratchTrayTarget);
     const showSelf = this.focusMode === 'quick-battle' ? 0 : 1;
     const showEnemy = this.focusMode === 'placement' ? 0 : 1;
+    const showTray = this.focusMode === 'placement' ? 1 : 0;
     this.selfBoard.setLayoutTarget(this.scratchSelfTarget, showSelf, instant);
     this.enemyBoard.setLayoutTarget(this.scratchEnemyTarget, showEnemy, instant);
+    this.placementTray.setLayoutTarget(this.scratchTrayTarget, showTray, instant);
   }
 
   setFocusMode(mode: CameraFocusMode): void {
@@ -304,9 +314,16 @@ export class ArenaScene {
     );
   }
 
-  setCaptions(selfCaption: string, enemyCaption: string): void {
+  setCaptions(selfCaption: string, enemyCaption: string, trayCaption?: string): void {
     this.selfBoard.setCaption(selfCaption);
     this.enemyBoard.setCaption(enemyCaption);
+    if (trayCaption !== undefined) {
+      this.placementTray.setCaption(trayCaption);
+    }
+  }
+
+  setPlacementSelectedType(type: ResonatorType | null): void {
+    this.placementTray.setSelectedType(type);
   }
 
   flashVictory(): void {
@@ -344,7 +361,7 @@ export class ArenaScene {
     this.vfx.clearPopups();
   }
 
-  syncPlacementBoard(resonators: PlacedResonator[], instant = false): void {
+  syncPlacementBoard(resonators: PlacedResonator[], instant = false, draggingId: string | null = null): void {
     this.selfBoard.syncResonators(resonators, new Set(), 'cyan', instant);
     this.selfBoard.syncShatteredHolograms([], 0x12f2ff);
     this.selfBoard.syncShots({}, true);
@@ -352,6 +369,7 @@ export class ArenaScene {
     this.selfBoard.setCloaked(false);
     this.selfBoard.setGhostCursor(null);
     this.selfBoard.setActiveEmphasis(true);
+    this.placementTray.syncPlacedFleet(resonators, draggingId);
 
     this.enemyBoard.syncResonators([], new Set(), 'magenta', true);
     this.enemyBoard.syncShatteredHolograms([], 0xff2bd6);
@@ -608,6 +626,16 @@ export class ArenaScene {
     return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
+  private raycastTray(clientX: number, clientY: number): { id: string; type: ResonatorType } | null {
+    if (!this.placementTray.isInteractable()) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    return this.placementTray.raycastSlot(this.raycaster);
+  }
+
   private cancelSinglePointerAction(): void {
     if (this.isDraggingPlacement || this.externalDragging) {
       this.isDraggingPlacement = false;
@@ -617,6 +645,7 @@ export class ArenaScene {
     this.pointerDownPos = null;
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
+    this.pointerDownTrayType = null;
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -652,18 +681,28 @@ export class ArenaScene {
     }
 
     const hit = this.raycastBoards(e.clientX, e.clientY);
+    const trayHit = !this.isDraggingPlacement ? this.raycastTray(e.clientX, e.clientY) : null;
+    this.placementTray.setHoveredSlot(trayHit?.id ?? null);
+    this.renderer.domElement.style.cursor = this.isDraggingPlacement
+      ? 'grabbing'
+      : trayHit
+        ? 'grab'
+        : 'crosshair';
+
     this.latestHoverSide = hit?.side ?? null;
     this.latestHoverCoord = hit?.coord ?? null;
 
-    if (
-      this.pointerDownPos &&
-      this.pointerDownSide === 'self' &&
-      this.pointerDownCoord &&
-      !this.isDraggingPlacement
-    ) {
+    if (this.pointerDownPos && !this.isDraggingPlacement) {
       const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
       if (moved >= 7) {
-        this.isDraggingPlacement = this.callbacks.onPlacementDragStart(this.pointerDownCoord);
+        if (this.pointerDownTrayType) {
+          const tType = this.pointerDownTrayType;
+          this.pointerDownTrayType = null;
+          this.isDraggingPlacement = true;
+          this.callbacks.onTrayDragStart?.(tType);
+        } else if (this.pointerDownSide === 'self' && this.pointerDownCoord) {
+          this.isDraggingPlacement = this.callbacks.onPlacementDragStart(this.pointerDownCoord);
+        }
       }
     }
 
@@ -687,11 +726,21 @@ export class ArenaScene {
     }
 
     if (e.button !== 0) return;
+    const trayHit = this.raycastTray(e.clientX, e.clientY);
+    if (trayHit) {
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.pointerDownTrayType = trayHit.type;
+      this.pointerDownSide = null;
+      this.pointerDownCoord = null;
+      return;
+    }
+
     const hit = this.raycastBoards(e.clientX, e.clientY);
     if (!hit) return;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
     this.pointerDownSide = hit.side;
     this.pointerDownCoord = hit.coord;
+    this.pointerDownTrayType = null;
     this.latestHoverSide = hit.side;
     this.latestHoverCoord = hit.coord;
   }
@@ -718,7 +767,17 @@ export class ArenaScene {
       this.pointerDownPos = null;
       this.pointerDownSide = null;
       this.pointerDownCoord = null;
+      this.pointerDownTrayType = null;
+      this.renderer.domElement.style.cursor = 'crosshair';
       this.callbacks.onPlacementDragEnd(dropCoord);
+      return;
+    }
+
+    if (e.button === 0 && this.pointerDownTrayType) {
+      const clickedType = this.pointerDownTrayType;
+      this.pointerDownTrayType = null;
+      this.pointerDownPos = null;
+      this.callbacks.onTraySelect?.(clickedType);
       return;
     }
 
@@ -736,6 +795,7 @@ export class ArenaScene {
     this.pointerDownPos = null;
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
+    this.pointerDownTrayType = null;
   }
 
   private onPointerCancel(e: PointerEvent): void {
@@ -882,6 +942,7 @@ export class ArenaScene {
     );
     this.selfBoard.update(this.simTime, simDt, realDt, this.reducedMotion);
     this.enemyBoard.update(this.simTime, simDt, realDt, this.reducedMotion);
+    this.placementTray.update(this.simTime, simDt, realDt, this.reducedMotion);
     this.vfx.update(simDt, realDt);
     this.postFx.update(this.simTime, realDt);
 
@@ -917,6 +978,7 @@ export class ArenaScene {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestoredBound);
     this.selfBoard.dispose();
     this.enemyBoard.dispose();
+    this.placementTray.dispose();
     this.environment.dispose();
     this.vfx.dispose();
     this.postFx.dispose();

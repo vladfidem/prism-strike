@@ -73,6 +73,19 @@ describe('FrameStats sliding window metrics', () => {
       stats120.record(12.5);
     }
     expect(stats120.getSnapshot().estimatedRefreshHz).toBe(120);
+
+    // Overloaded GPU stuck at 30fps or 20fps must still floor at 60Hz so adaptive DPR steps down
+    const overloaded30 = new FrameStats(60);
+    for (let i = 0; i < 60; i += 1) {
+      overloaded30.record(33.33);
+    }
+    expect(overloaded30.getSnapshot().estimatedRefreshHz).toBe(60);
+
+    const overloaded20 = new FrameStats(60);
+    for (let i = 0; i < 60; i += 1) {
+      overloaded20.record(50.0);
+    }
+    expect(overloaded20.getSnapshot().estimatedRefreshHz).toBe(60);
   });
 
   it('ignores non-finite or non-positive frame durations and supports reset', () => {

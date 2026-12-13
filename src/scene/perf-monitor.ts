@@ -7,11 +7,12 @@ export interface FrameStatsSnapshot {
   estimatedRefreshHz: number;
 }
 
-const STANDARD_REFRESH_RATES = [30, 60, 75, 90, 120, 144, 165, 240];
+const STANDARD_REFRESH_RATES = [60, 75, 90, 120, 144, 165, 240];
+const MIN_DISPLAY_REFRESH_HZ = 60;
 const LONG_FRAME_THRESHOLD_MS = 34;
 
 function snapRefreshRate(rawHz: number): number {
-  if (!Number.isFinite(rawHz) || rawHz <= 0) return 60;
+  if (!Number.isFinite(rawHz) || rawHz <= MIN_DISPLAY_REFRESH_HZ) return MIN_DISPLAY_REFRESH_HZ;
   let closest = STANDARD_REFRESH_RATES[0]!;
   let minRelErr = Number.POSITIVE_INFINITY;
   for (let i = 0; i < STANDARD_REFRESH_RATES.length; i += 1) {
@@ -23,7 +24,7 @@ function snapRefreshRate(rawHz: number): number {
     }
   }
   if (minRelErr <= 0.12) return closest;
-  return Math.max(15, Math.min(240, Math.round(rawHz)));
+  return Math.max(MIN_DISPLAY_REFRESH_HZ, Math.min(240, Math.round(rawHz)));
 }
 
 /**
@@ -153,21 +154,6 @@ export class PerfMonitor {
       const pre = document.createElement('pre');
       pre.className = 'perf-overlay';
       pre.setAttribute('aria-hidden', 'true');
-      pre.style.cssText = [
-        'position:fixed',
-        'left:max(8px,env(safe-area-inset-left))',
-        'bottom:max(74px,calc(env(safe-area-inset-bottom) + 64px))',
-        'z-index:40',
-        'margin:0',
-        'padding:6px 8px',
-        'pointer-events:none',
-        'font:600 11px/1.35 "JetBrains Mono",ui-monospace,monospace',
-        'color:#9ef8ff',
-        'background:rgba(5,9,20,0.82)',
-        'border:1px solid rgba(46,242,255,0.45)',
-        'white-space:pre',
-        'user-select:none',
-      ].join(';');
       (container ?? document.body).appendChild(pre);
       this.el = pre;
     }

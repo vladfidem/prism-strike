@@ -160,9 +160,10 @@ export class BoardView {
     };
 
     const gridSpan = BOARD_SIZE * TILE_STEP;
-    const frameSpan = gridSpan + 1.56;
+    const frameSpan = gridSpan + 2.02;
 
     // Floating deep-obsidian hover baseplate suspended beneath the kinetic tile matrix
+    // Leaves open space under the 10×10 grid so sunken miss tiles & VOID rings remain fully visible
     const underPlate = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(frameSpan + 0.16, 0.28, frameSpan + 0.16)),
       trackMat(new THREE.MeshStandardMaterial({ color: 0x070818, metalness: 0.88, roughness: 0.42 })),
@@ -170,76 +171,65 @@ export class BoardView {
     underPlate.position.y = -1.16;
     this.group.add(underPlate);
 
-    // Subtle dark deck collar supporting coordinate rulers cleanly outside the tiles
-    const deckRim = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(frameSpan, 0.22, frameSpan)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: side === 'self' ? 0x091124 : 0x170c24,
-          metalness: 0.82,
-          roughness: 0.36,
-        }),
-      ),
-    );
-    deckRim.position.y = -0.35;
-    this.group.add(deckRim);
-
-    // Crisp HDR neon perimeter rails positioned slightly below top lip so A–J / 1–10 stay razor readable
+    // Smooth HDR neon perimeter tubes positioned with generous clearance around A–J / 1–10 rulers
     this.rimRailMat = trackMat(
       new THREE.MeshBasicMaterial({
-        color: this.accentColor.clone().multiplyScalar(1.32),
+        color: this.accentColor.clone().multiplyScalar(side === 'self' ? 1.32 : 2.65),
         toneMapped: false,
       }),
     );
     const halfRail = frameSpan / 2 + 0.04;
-    const railHGeo = trackGeo(new THREE.BoxGeometry(frameSpan + 0.12, 0.04, 0.04));
-    const railVGeo = trackGeo(new THREE.BoxGeometry(0.04, 0.04, frameSpan + 0.12));
+    const railHGeo = trackGeo(new THREE.BoxGeometry(frameSpan + 0.14, 0.048, 0.048));
+    const railVGeo = trackGeo(new THREE.BoxGeometry(0.048, 0.048, frameSpan + 0.14));
     for (const s of [-1, 1]) {
       const hRail = new THREE.Mesh(railHGeo, this.rimRailMat);
-      hRail.position.set(0, -0.26, s * halfRail);
+      hRail.position.set(0, -0.28, s * halfRail);
       const vRail = new THREE.Mesh(railVGeo, this.rimRailMat);
-      vRail.position.set(s * halfRail, -0.26, 0);
+      vRail.position.set(s * halfRail, -0.28, 0);
       this.group.add(hRail, vRail);
     }
 
     // Corner suspension struts connecting perimeter rail to hover baseplate
-    const strutGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.88, 0.032));
+    const strutGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.88, 0.036));
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const strut = new THREE.Mesh(strutGeo, this.rimRailMat);
-        strut.position.set(sx * halfRail, -0.7, sz * halfRail);
+        strut.position.set(sx * halfRail, -0.72, sz * halfRail);
         this.group.add(strut);
       }
     }
 
-    // HiDPI coordinate rulers cleanly clear of the glowing rim
-    const rulerCss = side === 'self' ? 'rgba(176, 249, 255, 0.96)' : 'rgba(255, 178, 224, 0.96)';
+    // HiDPI coordinate rulers cleanly clear of the glowing perimeter rail at both desktop & portrait camera pitches
+    const rulerCss = side === 'self' ? '#b8faff' : '#ffb8e8';
     const colTex = createRulerTexture(LETTERS, true, rulerCss, anisotropy);
     const rowTex = createRulerTexture(NUMBERS, false, rulerCss, anisotropy);
     this.ownedTextures.push(colTex, rowTex);
 
     const colStrip = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(gridSpan, 0.56)),
+      trackGeo(new THREE.PlaneGeometry(gridSpan, 0.52)),
       trackMat(new THREE.MeshBasicMaterial({ map: colTex, transparent: true, depthWrite: false })),
     );
     colStrip.rotation.x = -Math.PI / 2;
-    colStrip.position.set(0, 0.015, -gridSpan / 2 - 0.44);
+    colStrip.position.set(0, 0.06, -gridSpan / 2 - 0.34);
+    colStrip.renderOrder = 2;
     this.group.add(colStrip);
 
     const rowStrip = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(0.52, gridSpan)),
+      trackGeo(new THREE.PlaneGeometry(0.54, gridSpan)),
       trackMat(new THREE.MeshBasicMaterial({ map: rowTex, transparent: true, depthWrite: false })),
     );
     rowStrip.rotation.x = -Math.PI / 2;
-    rowStrip.position.set(-gridSpan / 2 - 0.44, 0.015, 0);
+    rowStrip.position.set(-gridSpan / 2 - 0.44, 0.06, 0);
+    rowStrip.renderOrder = 2;
     this.group.add(rowStrip);
 
-    // Front deck caption strip tilted toward the camera for clean legibility
+    // Front deck caption strip positioned cleanly ahead of the front neon rail
     const captionTex = createCaptionTexture(caption, this.captionColorCss(), anisotropy);
     this.captionMat = trackMat(new THREE.MeshBasicMaterial({ map: captionTex, transparent: true, depthWrite: false }));
     const captionMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.0, 0.96)), this.captionMat);
     captionMesh.rotation.x = -Math.PI / 3.05;
-    captionMesh.position.set(0, 0.06, gridSpan / 2 + 1.18);
+    captionMesh.position.set(0, 0.05, halfRail + 0.68);
+    captionMesh.renderOrder = 2;
     this.group.add(captionMesh);
 
     // Dual-InstancedMesh 10×10 beveled tile matrix + HDR neon rims (2 draw calls total!)
@@ -848,9 +838,12 @@ export class BoardView {
       (this.cloakMesh.material as THREE.MeshBasicMaterial).opacity = 0.1 + Math.sin(time * 3.1) * 0.035;
     }
 
-    // Perimeter neon rail gently emphasizes the active turn board without washing out rulers
+    // Luminance-balanced perimeter neon tube: cyan (linear lum ~0.71) vs magenta (linear lum ~0.28)
+    // produces an identical crisp, subtle neon halo on both boards without blowing out cyan into haze.
     const turnPulse = this.activeTurnBoost > 0 && !reducedMotion ? 0.5 + Math.sin(time * 3.0) * 0.5 : 0;
-    const railScale = 0.92 + this.activeTurnBoost * (0.36 + turnPulse * 0.14);
+    const baseRail = this.side === 'self' ? 1.16 : 2.35;
+    const activeRailBoost = this.side === 'self' ? 0.24 + turnPulse * 0.12 : 0.65 + turnPulse * 0.28;
+    const railScale = baseRail + this.activeTurnBoost * activeRailBoost;
     this.rimRailMat.color.copy(this.accentColor).multiplyScalar(railScale);
   }
 

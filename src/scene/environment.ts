@@ -81,11 +81,15 @@ const HORIZON_FRAG = /* glsl */ `
   uniform vec2 uEnemyCenter;
   varying vec3 vWorldPos;
 
-  float gridLine(vec2 p, float scale, float width) {
+  float gridLine(vec2 p, float scale, float coreWidth, float glowWidth) {
     vec2 coord = p / scale;
-    vec2 grid = abs(fract(coord - 0.5) - 0.5) / max(fwidth(coord), vec2(0.0001));
-    float line = min(grid.x, grid.y);
-    return 1.0 - min(line / width, 1.0);
+    vec2 fw = max(fwidth(coord), vec2(0.0005));
+    vec2 grid = abs(fract(coord - 0.5) - 0.5) / fw;
+    float d = min(grid.x, grid.y);
+    // Smooth analytical anti-aliasing + subtle neon halo around each line
+    float core = 1.0 - smoothstep(0.0, coreWidth, d);
+    float halo = (1.0 - smoothstep(0.0, glowWidth, d)) * 0.35;
+    return clamp(core + halo, 0.0, 1.25);
   }
 
   void main() {
@@ -94,9 +98,9 @@ const HORIZON_FRAG = /* glsl */ `
     float radialFade = smoothstep(58.0, 8.0, dist);
     if (radialFade <= 0.002) discard;
 
-    float minor = gridLine(xz, 1.85, 1.0) * 0.24;
-    float major = gridLine(xz, 5.55, 1.2) * 0.48;
-    float lines = clamp(minor + major, 0.0, 1.0);
+    float minor = gridLine(xz, 1.85, 1.15, 3.2) * 0.28;
+    float major = gridLine(xz, 5.55, 1.45, 4.4) * 0.62;
+    float lines = clamp(minor + major, 0.0, 1.2);
 
     // Subtle spatial cyan-to-magenta gradient plus board glow pools
     float dSelf = length(xz - uSelfCenter);
@@ -104,16 +108,16 @@ const HORIZON_FRAG = /* glsl */ `
     float selfGlow = exp(-dSelf * 0.14);
     float enemyGlow = exp(-dEnemy * 0.14);
 
-    vec3 cyanTint = vec3(0.07, 0.92, 1.0);
-    vec3 magentaTint = vec3(1.0, 0.17, 0.84);
-    vec3 baseGrad = mix(cyanTint, magentaTint, smoothstep(-18.0, 18.0, xz.x - xz.y * 0.35));
+    vec3 cyanTint = vec3(0.07, 0.94, 1.0);
+    vec3 magentaTint = vec3(1.0, 0.18, 0.86);
+    vec3 baseGrad = mix(cyanTint, magentaTint, smoothstep(-18.0, 18.0, xz.x));
 
-    float pulse = 0.65 + 0.35 * sin(dist * 0.32 - uTime * 1.35);
-    vec3 gridCol = baseGrad * (0.34 * pulse)
-      + cyanTint * (selfGlow * 0.42)
-      + magentaTint * (enemyGlow * 0.42);
+    float pulse = 0.72 + 0.28 * sin(dist * 0.32 - uTime * 1.35);
+    vec3 gridCol = baseGrad * (0.48 * pulse)
+      + cyanTint * (selfGlow * 0.58)
+      + magentaTint * (enemyGlow * 0.58);
 
-    vec3 floorGlow = cyanTint * (selfGlow * 0.04) + magentaTint * (enemyGlow * 0.04);
+    vec3 floorGlow = cyanTint * (selfGlow * 0.05) + magentaTint * (enemyGlow * 0.05);
     vec3 finalCol = (gridCol * lines + floorGlow) * radialFade;
 
     gl_FragColor = vec4(finalCol, 1.0);
@@ -172,8 +176,8 @@ export function createArenaEnvironment(
     blending: THREE.AdditiveBlending,
     uniforms: {
       uTime: { value: 0 },
-      uSelfCenter: { value: new THREE.Vector2(-7.05, 0.5) },
-      uEnemyCenter: { value: new THREE.Vector2(7.05, -0.5) },
+      uSelfCenter: { value: new THREE.Vector2(-7.25, 0) },
+      uEnemyCenter: { value: new THREE.Vector2(7.25, 0) },
     },
   });
   const horizonGrid = new THREE.Mesh(gridGeo, gridMat);

@@ -73,14 +73,14 @@ function acquireTileGeometries(): { tile: THREE.ExtrudeGeometry; rim: THREE.Shap
       bevelThickness: BEVEL,
       bevelSize: BEVEL,
       bevelSegments: 2,
-      curveSegments: 3,
+      curveSegments: 5,
     });
     sharedTileGeo.rotateX(-Math.PI / 2);
     sharedTileGeo.translate(0, -TOP_OFFSET, 0); // Top face sits flush at y = 0
 
-    const frame = createRoundedRectShape(TILE_W - 0.02, 0.09);
-    frame.holes.push(createRoundedRectShape(TILE_W - 0.145, 0.05));
-    sharedRimGeo = new THREE.ShapeGeometry(frame, 3);
+    const frame = createRoundedRectShape(TILE_W - 0.016, 0.095);
+    frame.holes.push(createRoundedRectShape(TILE_W - 0.156, 0.05));
+    sharedRimGeo = new THREE.ShapeGeometry(frame, 5);
     sharedRimGeo.rotateX(-Math.PI / 2);
     sharedRimGeo.translate(0, 0.005, 0);
   }
@@ -115,6 +115,7 @@ export class TileGrid {
   readonly rimMesh: THREE.InstancedMesh;
   readonly cells: TileCellState[][] = [];
 
+  private readonly side: 'self' | 'enemy';
   private readonly tileMat: THREE.MeshStandardMaterial;
   private readonly rimMat: THREE.MeshBasicMaterial;
   private readonly accent: THREE.Color;
@@ -127,6 +128,7 @@ export class TileGrid {
   private readonly scratchRimColor = new THREE.Color();
 
   constructor(side: 'self' | 'enemy', accentHex: number) {
+    this.side = side;
     this.accent = new THREE.Color(accentHex);
     const { tile, rim } = acquireTileGeometries();
 
@@ -315,23 +317,24 @@ export class TileGrid {
           cell.markerGroup.position.y = yPos + lift;
         }
 
-        // HDR rim color & intensity (stays crisp below bloom threshold at rest, pops on interaction)
+        // Luminance-balanced HDR rim glow: cyan & magenta tiles share the same delicate neon bloom feel
+        const idleLumComp = this.side === 'enemy' ? 1.85 : 1.0;
         let rimIntensity: number;
         if (cell.sunk) {
           this.scratchRimColor.copy(COLOR_SUNK);
-          rimIntensity = 1.05 + breath * 0.3 * breathScale;
+          rimIntensity = 1.15 + breath * 0.28 * breathScale;
         } else if (cell.mark === 'hit') {
           this.scratchRimColor.copy(COLOR_HIT);
-          rimIntensity = 1.85 + Math.sin(time * 21 + cell.index * 1.7) * 0.36 * breathScale;
+          rimIntensity = 1.95 + Math.sin(time * 21 + cell.index * 1.7) * 0.36 * breathScale;
         } else if (cell.mark === 'miss') {
           this.scratchRimColor.copy(COLOR_VOID);
-          rimIntensity = 0.34 + breath * 0.12 * breathScale;
+          rimIntensity = 0.62 + breath * 0.18 * breathScale;
         } else if (cell.mark === 'cleared') {
           this.scratchRimColor.copy(COLOR_CLEARED);
-          rimIntensity = 0.24 + breath * 0.08 * breathScale;
+          rimIntensity = 0.42 + breath * 0.12 * breathScale;
         } else {
           this.scratchRimColor.copy(this.accent);
-          rimIntensity = 0.36 + breath * 0.34 * breathScale;
+          rimIntensity = (0.74 + breath * 0.36 * breathScale) * idleLumComp;
         }
 
         if (cell.highlight === 'hover') {

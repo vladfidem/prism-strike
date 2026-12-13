@@ -50,20 +50,21 @@ export class CameraRig {
     if (this.isPortrait()) {
       // Portrait UX: interactive enemy target board sits at the bottom (closer & larger for thumb aim),
       // while informational own defense matrix sits cleanly above it.
-      outSelf.set(0, 0, -7.1);
-      outEnemy.set(0, 0, 7.1);
+      outSelf.set(0, 0, -7.35);
+      outEnemy.set(0, 0, 7.35);
     } else {
-      outSelf.set(-7.05, 0, 0.5);
-      outEnemy.set(7.05, 0, -0.5);
+      // Desktop: keep both matrices strictly level on the same horizontal plane (y = 0, z = 0)
+      outSelf.set(-7.25, 0, 0);
+      outEnemy.set(7.25, 0, 0);
     }
   }
 
   /** World placement coordinates for the 3D resonator staging tray (replaces enemy board slot during placement). */
   getTrayTarget(outTray: THREE.Vector3): void {
     if (this.isPortrait()) {
-      outTray.set(0, 0, 4.9);
+      outTray.set(0, 0, 5.25);
     } else {
-      outTray.set(6.55, 0, 0.25);
+      outTray.set(6.85, 0, 0);
     }
   }
 
@@ -162,34 +163,34 @@ export class CameraRig {
     if (this.focusMode === 'placement') {
       // Frame BOTH the player's defense grid AND the physical 3D resonator tray
       if (portrait) {
-        this.scratchCenter.set(0, 0, -0.6);
-        this.computeFitSpan(15.2, 25.8, this.scratchCenter, 0.45);
+        this.scratchCenter.set(0, 0, -0.55);
+        this.computeFitSpan(15.8, 26.8, this.scratchCenter, 0.45);
       } else {
-        this.scratchCenter.set(-0.35, 0, 1.15);
-        this.computeFitSpan(29.8, 15.6, this.scratchCenter, 0);
+        this.scratchCenter.set(-0.55, 0, 0.45);
+        this.computeFitSpan(30.8, 16.2, this.scratchCenter, 0);
       }
       return { pos: this.desiredPos, look: this.desiredLook };
     }
 
     if (this.focusMode === 'quick-battle') {
       if (portrait) {
-        this.scratchCenter.set(0, 0, 7.1 + 0.55);
-        this.computeFitSpan(15.4, 13.6, this.scratchCenter, 0.1);
+        this.scratchCenter.set(0, 0, 7.35 + 0.55);
+        this.computeFitSpan(15.8, 14.0, this.scratchCenter, 0.1);
       } else {
-        this.scratchCenter.set(7.05, 0, -0.5 + 0.45);
-        this.computeFitSpan(15.2, 12.8, this.scratchCenter, 0);
+        this.scratchCenter.set(7.25, 0, 0.45);
+        this.computeFitSpan(15.6, 13.2, this.scratchCenter, 0);
       }
       return { pos: this.desiredPos, look: this.desiredLook };
     }
 
     if (this.focusMode === 'lobby') {
-      // Shift desktop look target left so BOTH showcase boards sit cleanly to the right of the left lobby panel
+      // Shift desktop look target left so BOTH level showcase boards sit cleanly to the right of the left lobby panel
       if (portrait) {
         this.scratchCenter.set(0, 0, -0.8);
-        this.computeFitSpan(15.8, 22.8, this.scratchCenter, 0.5);
+        this.computeFitSpan(16.2, 23.4, this.scratchCenter, 0.5);
       } else {
-        this.scratchCenter.set(-7.6, -0.1, 0.45);
-        this.computeFitSpan(37.5, 18.2, this.scratchCenter, -0.6);
+        this.scratchCenter.set(-7.7, -0.1, 0.35);
+        this.computeFitSpan(38.4, 18.6, this.scratchCenter, -0.6);
       }
       return { pos: this.desiredPos, look: this.desiredLook };
     }
@@ -199,12 +200,11 @@ export class CameraRig {
     if (portrait) {
       const biasZ = this.turnFocusCurrent * (1.7 + zoomExtra * 1.45);
       this.scratchCenter.set(0, 0, 0.35 + biasZ);
-      this.computeFitSpan(15.6, 28.0, this.scratchCenter, 0.45);
+      this.computeFitSpan(16.0, 28.8, this.scratchCenter, 0.45);
     } else {
-      const biasX = this.turnFocusCurrent * (1.8 + zoomExtra * 1.75);
-      const biasZ = -this.turnFocusCurrent * 0.14;
-      this.scratchCenter.set(-0.15 + biasX, 0, 0.35 + biasZ);
-      this.computeFitSpan(31.2, 15.2, this.scratchCenter, 0);
+      const biasX = this.turnFocusCurrent * (1.35 + zoomExtra * 1.55);
+      this.scratchCenter.set(biasX, 0, 0.4);
+      this.computeFitSpan(34.4, 16.4, this.scratchCenter, 0);
     }
     return { pos: this.desiredPos, look: this.desiredLook };
   }

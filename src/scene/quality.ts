@@ -3,6 +3,7 @@ export type QualityPreset = 'auto' | 'high' | 'medium';
 export interface ResolvedQualityProfile {
   preset: QualityPreset;
   effectiveTier: 'high' | 'medium';
+  aaMode: 'smaa' | 'fxaa';
   pixelRatioCap: number;
   bloomEnabled: boolean;
   bloomScale: number;
@@ -62,10 +63,11 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
     return {
       preset,
       effectiveTier: 'medium',
-      pixelRatioCap: isMobile ? 1.25 : 1.4,
+      aaMode: 'fxaa',
+      pixelRatioCap: isMobile ? 1.35 : 1.5,
       bloomEnabled: true,
-      bloomScale: 0.5,
-      bloomStrength: 0.64,
+      bloomScale: 0.62,
+      bloomStrength: 0.62,
       starCount: 180,
       maxShards: 52,
       maxAnisotropy: 4,
@@ -76,25 +78,27 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
     return {
       preset,
       effectiveTier: 'high',
+      aaMode: isMobile ? 'fxaa' : 'smaa',
       pixelRatioCap: isIos ? 1.85 : 2,
       bloomEnabled: true,
-      bloomScale: isMobile ? 0.6 : 0.75,
-      bloomStrength: 0.78,
+      bloomScale: isMobile ? 0.68 : 0.85,
+      bloomStrength: 0.7,
       starCount: 380,
       maxShards: 96,
       maxAnisotropy: 8,
     };
   }
 
-  // Auto: zero MSAA ping-pong overhead, tuned for silky 60/120fps on both mobile and desktop
+  // Auto: zero MSAA ping-pong overhead, screen-space SMAA/FXAA for silky 60/120fps on mobile and desktop
   if (isIos || isMobile) {
     return {
       preset: 'auto',
       effectiveTier: 'medium',
-      pixelRatioCap: isIos ? 1.75 : 1.6,
+      aaMode: 'fxaa',
+      pixelRatioCap: isIos ? 1.75 : 1.65,
       bloomEnabled: true,
-      bloomScale: 0.55,
-      bloomStrength: 0.72,
+      bloomScale: 0.66,
+      bloomStrength: 0.66,
       starCount: 240,
       maxShards: 68,
       maxAnisotropy: 4,
@@ -104,10 +108,11 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
   return {
     preset: 'auto',
     effectiveTier: 'high',
+    aaMode: 'smaa',
     pixelRatioCap: 2,
     bloomEnabled: true,
-    bloomScale: 0.75,
-    bloomStrength: 0.78,
+    bloomScale: 0.85,
+    bloomStrength: 0.7,
     starCount: 360,
     maxShards: 90,
     maxAnisotropy: 8,

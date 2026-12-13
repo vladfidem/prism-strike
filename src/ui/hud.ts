@@ -167,6 +167,10 @@ export class HudView {
   private onClick = (e: MouseEvent): void => {
     const target = e.target;
     if (!(target instanceof Element)) return;
+    if (target instanceof HTMLElement && target.dataset.backdropCancel === '1') {
+      this.actions.onCancelLeave();
+      return;
+    }
     const btn = target.closest<HTMLElement>(
       '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality], [data-set-bot-difficulty]',
     );

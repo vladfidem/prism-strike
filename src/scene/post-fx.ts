@@ -3,7 +3,9 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import type { ResolvedQualityProfile } from './quality';
 
 /**
@@ -13,8 +15,8 @@ import type { ResolvedQualityProfile } from './quality';
 const ChromaticVignetteShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uAmount: { value: 0.16 },
-    uVignette: { value: 0.96 },
+    uAmount: { value: 0.06 },
+    uVignette: { value: 0.94 },
     uTime: { value: 0 },
     uFlash: { value: 0 },
   },
@@ -55,10 +57,10 @@ const ChromaticVignetteShader = {
       // Impact screen flash (brightest at edges for kinetic punch)
       color += uFlash * vec3(1.0, 0.88, 1.0) * (0.35 + 0.65 * (1.0 - vig));
 
-      // Ultra-fine dithering grain & subtle scanlines
-      float grain = (hash(vUv * 821.0 + fract(uTime) * 59.0) - 0.5) * 0.02;
+      // Ultra-fine dithering grain & whisper-subtle scanlines (no aliasing moire)
+      float grain = (hash(vUv * 821.0 + fract(uTime) * 59.0) - 0.5) * 0.012;
       color += grain;
-      color *= 0.99 + 0.01 * sin(vUv.y * 900.0);
+      color *= 0.996 + 0.004 * sin(vUv.y * 720.0);
 
       gl_FragColor = vec4(max(color, 0.0), 1.0);
     }
@@ -123,8 +125,8 @@ export function createPostFxRig(
     bloomPass.setSize(bw, bh);
   };
 
-  // Tight-radius HDR bloom: crisp glowing lines & energy cores without washing out tiles or rulers
-  const bloomThreshold = useHalfFloat ? 0.85 : 0.72;
+  // Tight, velvety HDR bloom: crisp glowing neon lines & energy cores without foggy washout
+  const bloomThreshold = useHalfFloat ? 0.8 : 0.7;
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(Math.max(2, Math.floor(safeW * pixelRatio * bloomScale)), Math.max(2, Math.floor(safeH * pixelRatio * bloomScale))),
     profile.bloomStrength,
@@ -138,6 +140,30 @@ export function createPostFxRig(
 
   const outputPass = new OutputPass();
   composer.addPass(outputPass);
+
+  // Zero-MSAA-resolve display-space anti-aliasing: SMAA on high tier (razor-sharp text + smooth diagonals),
+  // ultra-fast single-pass FXAA on medium/mobile or non-HalfFloat devices.
+  const useSmaa = profile.aaMode === 'smaa' && useHalfFloat;
+  let smaaPass: SMAAPass | null = null;
+  let fxaaPass: ShaderPass | null = null;
+
+  const updateFxaaResolution = (w: number, h: number, pr: number) => {
+    if (!fxaaPass) return;
+    const res = fxaaPass.uniforms.resolution?.value as THREE.Vector2 | undefined;
+    res?.set(1 / Math.max(1, w * pr), 1 / Math.max(1, h * pr));
+  };
+
+  if (useSmaa) {
+    smaaPass = new SMAAPass(
+      Math.max(1, Math.floor(safeW * pixelRatio)),
+      Math.max(1, Math.floor(safeH * pixelRatio)),
+    );
+    composer.addPass(smaaPass);
+  } else {
+    fxaaPass = new ShaderPass(FXAAShader);
+    updateFxaaResolution(safeW, safeH, pixelRatio);
+    composer.addPass(fxaaPass);
+  }
 
   const chromaticPass = new ShaderPass(ChromaticVignetteShader);
   composer.addPass(chromaticPass);
@@ -171,8 +197,8 @@ export function createPostFxRig(
     update(time, dt) {
       chroma *= Math.exp(-dt * 7.2);
       whiteFlash *= Math.exp(-dt * 9.0);
-      chromaticPass.uniforms.uAmount!.value = 0.16 + chroma * 4.8;
-      chromaticPass.uniforms.uVignette!.value = 0.96 + chroma * 0.45;
+      chromaticPass.uniforms.uAmount!.value = 0.06 + chroma * 5.0;
+      chromaticPass.uniforms.uVignette!.value = 0.94 + chroma * 0.45;
       chromaticPass.uniforms.uFlash!.value = whiteFlash;
       chromaticPass.uniforms.uTime!.value = time;
     },
@@ -182,11 +208,14 @@ export function createPostFxRig(
       composer.setPixelRatio(pr);
       composer.setSize(rw, rh);
       applyBloomSize(rw, rh, pr);
+      updateFxaaResolution(rw, rh, pr);
     },
     dispose() {
       renderPass.dispose();
       bloomPass.dispose();
       outputPass.dispose();
+      smaaPass?.dispose();
+      fxaaPass?.dispose();
       chromaticPass.dispose();
       composer.dispose();
       renderTarget.dispose();

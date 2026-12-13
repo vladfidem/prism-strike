@@ -164,8 +164,8 @@ function renderLeaveConfirmModal(snap: HudSnapshot, t: Dictionary): string {
   if (!snap.leaveConfirmOpen) return '';
   const title = snap.mode === 'lan' ? t.leaveConfirmLanTitle : t.leaveConfirmTitle;
   return `
-    <div class="modal-backdrop hud-interactive" data-action="cancel-leave" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
-      <div class="modal-card" onclick="event.stopPropagation()">
+    <div class="modal-backdrop hud-interactive" data-backdrop-cancel="1" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+      <div class="modal-card">
         <h3>${escapeHtml(title)}</h3>
         <p>${escapeHtml(t.leaveConfirmBody)}</p>
         <div class="card-actions">

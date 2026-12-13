@@ -68,7 +68,14 @@ const PALETTES: Record<
   },
 };
 
-const GLOW_SCALE = 0.62;
+// Per-mode luminance compensation so cyan stays razor-crisp without blooming into white haze,
+// while deeper-luminance magenta reaches the same subtle neon halo threshold.
+const MODE_GLOW_SCALE: Record<ResonatorVisualMode, number> = {
+  cyan: 0.52,
+  magenta: 0.96,
+  valid: 0.56,
+  invalid: 0.78,
+};
 const PURE_WHITE = new THREE.Color(0xffffff);
 const WHITE_HDR = new THREE.Color(5, 5, 5);
 const SCRATCH_COLOR = new THREE.Color();
@@ -152,7 +159,7 @@ export function createResonatorMesh(
   };
 
   const makeGlow = (k = 2.4, whiteMix = 0): THREE.MeshBasicMaterial => {
-    const scaledK = k * GLOW_SCALE;
+    const scaledK = k * MODE_GLOW_SCALE[initialMode];
     const base = accentColor.clone();
     if (whiteMix > 0) base.lerp(new THREE.Color(0xffffff), whiteMix);
     const m = trackMat(
@@ -163,12 +170,12 @@ export function createResonatorMesh(
         opacity: pal.transparent ? 0.88 : 1,
       }),
     );
-    glows.push({ mat: m, k: scaledK, whiteMix });
+    glows.push({ mat: m, k, whiteMix });
     return m;
   };
 
   const makeLineGlow = (k = 2.4, whiteMix = 0): THREE.LineBasicMaterial => {
-    const scaledK = k * GLOW_SCALE;
+    const scaledK = k * MODE_GLOW_SCALE[initialMode];
     const base = accentColor.clone();
     if (whiteMix > 0) base.lerp(new THREE.Color(0xffffff), whiteMix);
     const m = trackMat(
@@ -179,7 +186,7 @@ export function createResonatorMesh(
         opacity: pal.transparent ? 0.82 : 1,
       }),
     );
-    glows.push({ mat: m, k: scaledK, whiteMix });
+    glows.push({ mat: m, k, whiteMix });
     return m;
   };
 
@@ -279,7 +286,7 @@ export function createResonatorMesh(
     prism.rotation.z = Math.PI / 2;
     prism.rotation.x = Math.PI / 6;
 
-    const prismEdges = new THREE.LineSegments(trackGeo(new THREE.EdgesGeometry(prism.geometry, 25)), makeLineGlow(2.2));
+    const prismEdges = new THREE.LineSegments(trackGeo(new THREE.EdgesGeometry(prism.geometry, 25)), makeLineGlow(2.7));
     prismEdges.position.copy(prism.position);
     prismEdges.rotation.copy(prism.rotation);
     prismEdges.userData.noHolo = true;
@@ -409,7 +416,7 @@ export function createResonatorMesh(
     const shell = new THREE.Mesh(shellGeo, glass);
     shell.scale.y = 1.5;
 
-    const edges = new THREE.LineSegments(trackGeo(new THREE.EdgesGeometry(shellGeo)), makeLineGlow(3.1));
+    const edges = new THREE.LineSegments(trackGeo(new THREE.EdgesGeometry(shellGeo)), makeLineGlow(3.4));
     edges.scale.y = 1.5;
     edges.userData.noHolo = true;
 
@@ -439,6 +446,7 @@ export function createResonatorMesh(
       }
     }
 
+    const modeScale = MODE_GLOW_SCALE[currentMode];
     const flashMix = Math.min(1, handle.flash);
     for (let i = 0; i < glows.length; i += 1) {
       const g = glows[i]!;
@@ -446,7 +454,7 @@ export function createResonatorMesh(
       if (g.whiteMix > 0) {
         SCRATCH_BASE.lerp(PURE_WHITE, g.whiteMix);
       }
-      SCRATCH_COLOR.copy(SCRATCH_BASE).multiplyScalar(g.k * damagePulse);
+      SCRATCH_COLOR.copy(SCRATCH_BASE).multiplyScalar(g.k * modeScale * damagePulse);
       if (flashMix > 0.01) {
         SCRATCH_COLOR.lerp(WHITE_HDR, flashMix);
       }
@@ -578,9 +586,9 @@ export function createShatteredHologram(resonator: PlacedResonator, colorHex: nu
   holo.rotation.y = orientationToYaw(resonator.orientation);
 
   const mat = new THREE.LineBasicMaterial({
-    color: new THREE.Color(colorHex).multiplyScalar(1.45),
+    color: new THREE.Color(colorHex).multiplyScalar(1.85),
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.72,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,

@@ -75,20 +75,32 @@ export class PlacementTray {
     plate.position.y = -0.22;
     this.group.add(plate);
 
-    const rimBox = new THREE.BoxGeometry(trayW + 0.04, 0.22, trayD + 0.04);
-    const rimEdges = trackGeo(new THREE.EdgesGeometry(rimBox));
-    rimBox.dispose();
-    const rim = new THREE.LineSegments(
-      rimEdges,
-      trackMat(
-        new THREE.LineBasicMaterial({
-          color: COLOR_CYAN.clone().multiplyScalar(1.35),
-          toneMapped: false,
-        }),
-      ),
+    // Smooth 3D HDR neon perimeter tubes (replaces aliased 1px LineSegments), luminance-tuned to match board rails
+    const rimMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: COLOR_CYAN.clone().multiplyScalar(1.26),
+        toneMapped: false,
+      }),
     );
-    rim.position.y = -0.22;
-    this.group.add(rim);
+    const halfW = trayW / 2 + 0.04;
+    const halfD = trayD / 2 + 0.04;
+    const railHGeo = trackGeo(new THREE.BoxGeometry(trayW + 0.12, 0.048, 0.048));
+    const railVGeo = trackGeo(new THREE.BoxGeometry(0.048, 0.048, trayD + 0.12));
+    for (const s of [-1, 1]) {
+      const hRail = new THREE.Mesh(railHGeo, rimMat);
+      hRail.position.set(0, -0.11, s * halfD);
+      const vRail = new THREE.Mesh(railVGeo, rimMat);
+      vRail.position.set(s * halfW, -0.11, 0);
+      this.group.add(hRail, vRail);
+    }
+    const cornerPostGeo = trackGeo(new THREE.BoxGeometry(0.042, 0.24, 0.042));
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const post = new THREE.Mesh(cornerPostGeo, rimMat);
+        post.position.set(sx * halfW, -0.22, sz * halfD);
+        this.group.add(post);
+      }
+    }
 
     // Localized crisp caption tilted gently toward camera
     const captionTex = createCaptionTexture(caption, 'rgba(180, 249, 255, 0.96)', anisotropy);
@@ -242,15 +254,15 @@ export class PlacementTray {
       }
 
       if (isHovered) {
-        slot.padMat.color.copy(COLOR_SELECTED).multiplyScalar(1.35);
-        slot.padMat.opacity = 0.85;
+        slot.padMat.color.copy(COLOR_SELECTED).multiplyScalar(1.12);
+        slot.padMat.opacity = 0.86;
       } else if (isSelected) {
-        const pulse = 0.72 + (reducedMotion ? 0 : Math.sin(time * 5.2) * 0.22);
+        const pulse = 0.68 + (reducedMotion ? 0 : Math.sin(time * 5.2) * 0.18);
         slot.padMat.color.copy(COLOR_SELECTED).multiplyScalar(pulse);
-        slot.padMat.opacity = 0.7;
+        slot.padMat.opacity = 0.72;
       } else {
-        slot.padMat.color.copy(COLOR_CYAN).multiplyScalar(0.32);
-        slot.padMat.opacity = 0.5;
+        slot.padMat.color.copy(COLOR_CYAN).multiplyScalar(0.36);
+        slot.padMat.opacity = 0.48;
       }
 
       const lift = isHovered ? 0.16 : isSelected ? 0.08 + (reducedMotion ? 0 : Math.sin(time * 4.5) * 0.03) : 0;

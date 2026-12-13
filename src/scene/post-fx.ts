@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
-import { detectMobileOrSafari, type ResolvedQualityProfile } from './quality';
+import type { ResolvedQualityProfile } from './quality';
 
 const BLOOM_LEVELS = 5;
 
@@ -272,7 +272,7 @@ export function createPostFxRig(
   const rtType = useHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
   const maxHwSamples = renderer.capabilities.isWebGL2 ? renderer.capabilities.maxSamples || 0 : 0;
   const sceneSamples = Math.min(profile.msaaSamples, maxHwSamples);
-  const isMobile = detectMobileOrSafari().isMobile;
+  const staticGrain = profile.staticGrain;
 
   // Dedicated MSAA HDR scene buffer resolved directly by hardware into sceneTarget.texture (no depth resolve!)
   const sceneTarget = new THREE.WebGLRenderTarget(bufW, bufH, {
@@ -498,7 +498,7 @@ export function createPostFxRig(
       finalMat.uniforms.uAmount!.value = chroma > 0.005 ? chroma * 5.0 : 0;
       finalMat.uniforms.uVignette!.value = 0.92 + chroma * 0.45;
       finalMat.uniforms.uFlash!.value = whiteFlash;
-      finalMat.uniforms.uTime!.value = isMobile ? 0 : time;
+      finalMat.uniforms.uTime!.value = staticGrain ? 0 : time;
     },
     resize(w, h, pr) {
       const nextCssW = Math.max(1, Math.floor(w));

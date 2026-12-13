@@ -32,6 +32,7 @@ import {
   type QualityPreset,
   type ResolvedQualityProfile,
 } from './quality';
+import { ResolutionGovernor } from './resolution-governor';
 import { TILE_STEP } from './resonator-meshes';
 import { PlacementTray } from './placement-tray';
 import { ArenaVfx, type PopupTone } from './vfx';
@@ -61,12 +62,18 @@ export class ArenaScene {
   private readonly placementTray: PlacementTray;
   private readonly vfx: ArenaVfx;
   private readonly perfMonitor: PerfMonitor;
+  private readonly governor: ResolutionGovernor;
   private readonly gyroFilter = new GyroParallaxFilter();
   private readonly scratchBufferSize = new THREE.Vector2();
 
   private qualityPreset: QualityPreset;
   private qualityProfile: ResolvedQualityProfile;
   private focusMode: CameraFocusMode = 'lobby';
+  private currentDpr: number;
+  private lastNativeDpr: number;
+  private lastVvHeight = -1;
+  private lastVvTop = -1;
+  private resizeDebounceTimer: number | null = null;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
@@ -131,7 +138,19 @@ export class ArenaScene {
     this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
     this.qualityPreset = loadQualityPreset();
-    this.qualityProfile = resolveQualityProfile(this.qualityPreset);
+    this.lastNativeDpr = window.devicePixelRatio || 1;
+    this.qualityProfile = resolveQualityProfile(this.qualityPreset, {
+      viewportWidth: this.width,
+      viewportHeight: this.height,
+      devicePixelRatio: this.lastNativeDpr,
+    });
+    this.governor = new ResolutionGovernor({
+      floor: this.qualityProfile.dprFloor,
+      ceiling: this.qualityProfile.dprCeiling,
+      start: this.qualityProfile.dprStart,
+      enabled: this.qualityProfile.adaptive,
+    });
+    this.currentDpr = this.governor.getCurrentDpr();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05030c);
@@ -141,15 +160,14 @@ export class ArenaScene {
     this.cameraRig = new CameraRig(this.width, this.height, 36);
     this.cameraRig.setViewMode(loadCameraViewMode());
 
-    // antialias: false because EffectComposer renders offscreen; avoids wasted backbuffer MSAA
+    // antialias: false because PostFxRig renders into a dedicated hardware-MSAA offscreen target
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
       powerPreference: 'high-performance',
     });
-    const initialPr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
-    this.renderer.setPixelRatio(initialPr);
+    this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.setSize(this.width, this.height);
-    setNeonTubeViewportHeight(this.height * initialPr);
+    setNeonTubeViewportHeight(this.height * this.currentDpr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -174,7 +192,7 @@ export class ArenaScene {
     this.scene.add(this.selfBoard.group, this.enemyBoard.group, this.placementTray.group);
     this.layoutBoards(true);
 
-    this.vfx = new ArenaVfx(this.scene, popupContainer);
+    this.vfx = new ArenaVfx(this.scene, popupContainer, this.qualityProfile.maxFlashLights);
     this.vfx.setMaxShards(this.qualityProfile.maxShards);
     this.perfMonitor = new PerfMonitor();
     if (this.perfMonitor.enabled) {
@@ -186,9 +204,10 @@ export class ArenaScene {
       this.camera,
       this.width,
       this.height,
-      initialPr,
+      this.currentDpr,
       this.qualityProfile,
     );
+    this.syncVisualViewportVars();
 
     this.cameraRig.snapToDesired();
     this.camera.position.copy(this.cameraRig.posCurrent);
@@ -340,8 +359,19 @@ export class ArenaScene {
     if (preset === this.qualityPreset) return;
     this.qualityPreset = preset;
     saveQualityPreset(preset);
-    this.qualityProfile = resolveQualityProfile(preset);
-    const pr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
+    this.lastNativeDpr = window.devicePixelRatio || 1;
+    this.qualityProfile = resolveQualityProfile(preset, {
+      viewportWidth: this.width,
+      viewportHeight: this.height,
+      devicePixelRatio: this.lastNativeDpr,
+    });
+    const pr = this.governor.reconfigure({
+      floor: this.qualityProfile.dprFloor,
+      ceiling: this.qualityProfile.dprCeiling,
+      start: this.qualityProfile.dprStart,
+      enabled: this.qualityProfile.adaptive,
+    });
+    this.currentDpr = pr;
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height);
     setNeonTubeViewportHeight(this.height * pr);
@@ -982,30 +1012,77 @@ export class ArenaScene {
 
   private syncVisualViewportVars(): void {
     const vv = window.visualViewport;
+    const nextHeight = Math.round(vv ? vv.height : window.innerHeight);
+    const nextTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+    if (nextHeight === this.lastVvHeight && nextTop === this.lastVvTop) return;
+    this.lastVvHeight = nextHeight;
+    this.lastVvTop = nextTop;
     const docStyle = document.documentElement.style;
-    if (vv) {
-      docStyle.setProperty('--vv-height', `${Math.round(vv.height)}px`);
-      docStyle.setProperty('--vv-top', `${Math.max(0, Math.round(vv.offsetTop))}px`);
-    } else {
-      docStyle.setProperty('--vv-height', `${window.innerHeight}px`);
-      docStyle.setProperty('--vv-top', '0px');
-    }
+    docStyle.setProperty('--vv-height', `${nextHeight}px`);
+    docStyle.setProperty('--vv-top', `${nextTop}px`);
+  }
+
+  private applyRenderBufferSize(w: number, h: number, pr: number): void {
+    this.currentDpr = pr;
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(w, h);
+    setNeonTubeViewportHeight(h * pr);
+    this.postFx.resize(w, h, pr);
   }
 
   private onResize(): void {
     this.syncVisualViewportVars();
     const { w, h } = this.measureContainer();
+    const nativeDpr = window.devicePixelRatio || 1;
+    const sizeChanged = w !== this.width || h !== this.height;
+    const nativeDprChanged = nativeDpr !== this.lastNativeDpr;
+    if (!sizeChanged && !nativeDprChanged) return;
+
     if (!this.cameraRig.setViewport(w, h)) return;
     this.width = w;
     this.height = h;
-    const pr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
+    this.lastNativeDpr = nativeDpr;
+
+    const nextProfile = resolveQualityProfile(this.qualityPreset, {
+      viewportWidth: w,
+      viewportHeight: h,
+      devicePixelRatio: nativeDpr,
+    });
+    const boundsChanged =
+      nextProfile.dprCeiling !== this.qualityProfile.dprCeiling ||
+      nextProfile.dprFloor !== this.qualityProfile.dprFloor;
+    this.qualityProfile = nextProfile;
+    if (boundsChanged) {
+      this.governor.reconfigure({
+        floor: nextProfile.dprFloor,
+        ceiling: nextProfile.dprCeiling,
+        start: Math.min(this.currentDpr, nextProfile.dprCeiling),
+        enabled: nextProfile.adaptive,
+      });
+    } else {
+      this.governor.notifyResize();
+    }
+
+    // Update camera aspect & board framing immediately
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(pr);
-    this.renderer.setSize(this.width, this.height);
-    setNeonTubeViewportHeight(this.height * pr);
-    this.postFx.resize(this.width, this.height, pr);
     this.layoutBoards(false);
+
+    if (this.resizeDebounceTimer !== null) {
+      window.clearTimeout(this.resizeDebounceTimer);
+      this.resizeDebounceTimer = null;
+    }
+
+    if (!sizeChanged) {
+      this.applyRenderBufferSize(this.width, this.height, this.governor.getCurrentDpr());
+    } else {
+      // Debounce GPU backbuffer/RT reallocations during Safari toolbar animations
+      this.resizeDebounceTimer = window.setTimeout(() => {
+        this.resizeDebounceTimer = null;
+        if (this.contextLost) return;
+        this.applyRenderBufferSize(this.width, this.height, this.governor.getCurrentDpr());
+      }, 120);
+    }
 
     if (window.scrollY !== 0 || window.scrollX !== 0) {
       window.scrollTo(0, 0);
@@ -1014,11 +1091,14 @@ export class ArenaScene {
 
   private onVisibilityOrPageShow(): void {
     if (document.visibilityState === 'visible') {
+      this.governor.notifyResize();
       this.onResize();
       this.lastTime = performance.now();
       if (!this.contextLost && this.rafId === 0) {
         this.rafId = requestAnimationFrame(this.tick);
       }
+    } else {
+      this.governor.notifyResize();
     }
   }
 
@@ -1036,7 +1116,19 @@ export class ArenaScene {
     const { w, h } = this.measureContainer();
     this.width = w;
     this.height = h;
-    const pr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
+    this.lastNativeDpr = window.devicePixelRatio || 1;
+    this.qualityProfile = resolveQualityProfile(this.qualityPreset, {
+      viewportWidth: w,
+      viewportHeight: h,
+      devicePixelRatio: this.lastNativeDpr,
+    });
+    const pr = this.governor.reconfigure({
+      floor: this.qualityProfile.dprFloor,
+      ceiling: this.qualityProfile.dprCeiling,
+      start: this.qualityProfile.dprStart,
+      enabled: this.qualityProfile.adaptive,
+    });
+    this.currentDpr = pr;
     this.environment.rebuildEnvMap(this.renderer);
     this.postFx.dispose();
     this.postFx = createPostFxRig(
@@ -1048,7 +1140,11 @@ export class ArenaScene {
       pr,
       this.qualityProfile,
     );
-    this.onResize();
+    this.applyRenderBufferSize(this.width, this.height, pr);
+    this.cameraRig.setViewport(w, h);
+    this.camera.aspect = this.width / this.height;
+    this.camera.updateProjectionMatrix();
+    this.layoutBoards(false);
     this.lastTime = performance.now();
     if (this.rafId === 0) {
       this.rafId = requestAnimationFrame(this.tick);
@@ -1064,6 +1160,15 @@ export class ArenaScene {
     const rawDtMs = now - this.lastTime;
     const realDt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
     this.lastTime = now;
+
+    if (rawDtMs > 0) {
+      this.perfMonitor.recordSample(rawDtMs);
+      const displayIntervalMs = 1000 / this.perfMonitor.getEstimatedRefreshHz();
+      const nextDpr = this.governor.update(rawDtMs, displayIntervalMs, document.hidden);
+      if (nextDpr !== null && nextDpr !== this.currentDpr) {
+        this.applyRenderBufferSize(this.width, this.height, nextDpr);
+      }
+    }
 
     let simDt = realDt;
     if (this.hitStopRemaining > 0) {
@@ -1095,15 +1200,14 @@ export class ArenaScene {
 
     if (this.perfMonitor.enabled && rawDtMs > 0) {
       this.renderer.getDrawingBufferSize(this.scratchBufferSize);
-      this.perfMonitor.recordFrame(
+      this.perfMonitor.paintIfDue(
         now,
-        rawDtMs,
-        this.renderer.getPixelRatio(),
+        this.currentDpr,
         this.scratchBufferSize.x,
         this.scratchBufferSize.y,
         this.renderer.info.render.calls,
         this.renderer.info.render.triangles,
-        this.qualityPreset.toUpperCase(),
+        this.governor.getStatusLabel(),
       );
     }
   };
@@ -1112,6 +1216,10 @@ export class ArenaScene {
     if (this.rafId !== 0) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
+    }
+    if (this.resizeDebounceTimer !== null) {
+      window.clearTimeout(this.resizeDebounceTimer);
+      this.resizeDebounceTimer = null;
     }
     for (const id of this.pendingTimers) {
       window.clearTimeout(id);

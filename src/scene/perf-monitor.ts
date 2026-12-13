@@ -142,6 +142,8 @@ export class PerfMonitor {
 
   private readonly el: HTMLPreElement | null = null;
   private lastPaintMs = 0;
+  private cachedRefreshHz = 60;
+  private framesSinceHzCheck = 0;
 
   constructor(container?: HTMLElement, search?: string) {
     this.stats = new FrameStats(120);
@@ -171,6 +173,42 @@ export class PerfMonitor {
     }
   }
 
+  /** Records a frame interval cheaply (zero allocations) and periodically refreshes cached display Hz. */
+  recordSample(dtMs: number): void {
+    this.stats.record(dtMs);
+    this.framesSinceHzCheck += 1;
+    if (this.framesSinceHzCheck >= 30) {
+      this.framesSinceHzCheck = 0;
+      this.cachedRefreshHz = this.stats.getSnapshot().estimatedRefreshHz;
+    }
+  }
+
+  getEstimatedRefreshHz(): number {
+    return this.cachedRefreshHz;
+  }
+
+  paintIfDue(
+    nowMs: number,
+    dpr: number,
+    bufWidth: number,
+    bufHeight: number,
+    drawCalls: number,
+    triangles: number,
+    governorLabel: string,
+  ): void {
+    if (!this.el) return;
+    if (nowMs - this.lastPaintMs < 250) return;
+    this.lastPaintMs = nowMs;
+
+    const s = this.stats.getSnapshot();
+    this.cachedRefreshHz = s.estimatedRefreshHz;
+    this.framesSinceHzCheck = 0;
+    const triK = triangles >= 1000 ? `${(triangles / 1000).toFixed(1)}k` : String(triangles);
+    this.el.textContent =
+      `FPS ${s.fps.toFixed(0)}/${s.estimatedRefreshHz}Hz | AVG ${s.avgMs.toFixed(1)}ms P95 ${s.p95Ms.toFixed(1)}ms >34:${s.longFrames}\n` +
+      `DPR ${dpr.toFixed(2)} (${bufWidth}x${bufHeight}) | DC ${drawCalls} TRI ${triK} | GOV ${governorLabel}`;
+  }
+
   recordFrame(
     nowMs: number,
     dtMs: number,
@@ -181,20 +219,13 @@ export class PerfMonitor {
     triangles: number,
     governorLabel: string,
   ): void {
-    this.stats.record(dtMs);
-    if (!this.el) return;
-    if (nowMs - this.lastPaintMs < 250) return;
-    this.lastPaintMs = nowMs;
-
-    const s = this.stats.getSnapshot();
-    const triK = triangles >= 1000 ? `${(triangles / 1000).toFixed(1)}k` : String(triangles);
-    this.el.textContent =
-      `FPS ${s.fps.toFixed(0)}/${s.estimatedRefreshHz}Hz | AVG ${s.avgMs.toFixed(1)}ms P95 ${s.p95Ms.toFixed(1)}ms >34:${s.longFrames}\n` +
-      `DPR ${dpr.toFixed(2)} (${bufWidth}x${bufHeight}) | DC ${drawCalls} TRI ${triK} | GOV ${governorLabel}`;
+    this.recordSample(dtMs);
+    this.paintIfDue(nowMs, dpr, bufWidth, bufHeight, drawCalls, triangles, governorLabel);
   }
 
   reset(): void {
     this.stats.reset();
+    this.framesSinceHzCheck = 0;
   }
 
   dispose(): void {

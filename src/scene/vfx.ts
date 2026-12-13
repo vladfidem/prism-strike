@@ -167,11 +167,13 @@ export class ArenaVfx {
   constructor(
     scene: THREE.Scene,
     private readonly popupContainer: HTMLElement,
+    maxFlashLights = FLASH_LIGHT_POOL,
   ) {
     scene.add(this.root);
 
     // Pre-allocated fixed pool of dynamic flash PointLights (zero runtime shader recompilation!)
-    for (let i = 0; i < FLASH_LIGHT_POOL; i += 1) {
+    const lightCount = Math.max(1, Math.min(FLASH_LIGHT_POOL, Math.floor(maxFlashLights)));
+    for (let i = 0; i < lightCount; i += 1) {
       const light = new THREE.PointLight(0xffffff, 0, 10, 1.55);
       scene.add(light);
       this.flashes.push({ light, life: 0, max: 1, peak: 0 });

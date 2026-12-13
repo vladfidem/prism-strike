@@ -1697,6 +1697,27 @@ input:focus-visible {
   }
 }
 
+/* Touch devices: replace expensive per-frame backdrop-filter blurs over live WebGL canvas
+   with translucent neon gradients (desktop retains full glass blur; static lobby/modals keep blur). */
+@media (hover: none) and (pointer: coarse) {
+  .icon-btn,
+  .status-wing,
+  .turn-pill,
+  .bottom-dock,
+  .overdrive-dock {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: linear-gradient(155deg, rgba(11, 20, 42, 0.9), rgba(6, 11, 24, 0.86));
+  }
+
+  .settings-popover,
+  .fleet-popover {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: linear-gradient(160deg, rgba(9, 17, 36, 0.97), rgba(6, 11, 24, 0.96));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mode-btn,
   .btn,

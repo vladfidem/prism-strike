@@ -34,7 +34,9 @@ import {
 } from './quality';
 import { ResolutionGovernor } from './resolution-governor';
 import { TILE_STEP } from './resonator-meshes';
+import { warmArenaShaders } from './shader-warmup';
 import { PlacementTray } from './placement-tray';
+import { prewarmScanBadgeTextures } from './textures';
 import { ArenaVfx, type PopupTone } from './vfx';
 
 export type { CameraFocusMode, CameraViewMode, TurnFocusSide };
@@ -65,6 +67,8 @@ export class ArenaScene {
   private readonly governor: ResolutionGovernor;
   private readonly gyroFilter = new GyroParallaxFilter();
   private readonly scratchBufferSize = new THREE.Vector2();
+  private readonly releaseScanBadgePrewarm: () => void;
+  private disposed = false;
 
   private qualityPreset: QualityPreset;
   private qualityProfile: ResolvedQualityProfile;
@@ -189,6 +193,7 @@ export class ArenaScene {
     this.selfBoard = new BoardView('self', maxAniso);
     this.enemyBoard = new BoardView('enemy', maxAniso);
     this.placementTray = new PlacementTray(captions.tray ?? 'RESONATORS', maxAniso);
+    this.releaseScanBadgePrewarm = prewarmScanBadgeTextures(maxAniso);
     this.scene.add(this.selfBoard.group, this.enemyBoard.group, this.placementTray.group);
     this.layoutBoards(true);
 
@@ -254,7 +259,12 @@ export class ArenaScene {
     dom.addEventListener('webglcontextlost', this.handleContextLostBound, false);
     dom.addEventListener('webglcontextrestored', this.handleContextRestoredBound, false);
 
-    requestAnimationFrame(() => this.onResize());
+    requestAnimationFrame(() => {
+      this.onResize();
+      if (!this.disposed && !this.contextLost) {
+        void warmArenaShaders(this.renderer, this.scene, this.camera, () => this.disposed || this.contextLost);
+      }
+    });
 
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this.tick);
@@ -529,6 +539,13 @@ export class ArenaScene {
   startExternalDrag(): void {
     this.externalDragging = true;
     this.isDraggingPlacement = true;
+  }
+
+  /** Pre-builds shattered hologram geometry before projectile impact to keep destruction frames smooth. */
+  prepareShatterHologram(targetSide: BoardSide, resonator: PlacedResonator): void {
+    const board = targetSide === 'enemy' ? this.enemyBoard : this.selfBoard;
+    const colorHex = targetSide === 'enemy' ? 0xff2bd6 : 0xff3355;
+    board.prepareHologram(resonator, colorHex);
   }
 
   launchShot(params: {
@@ -1145,6 +1162,7 @@ export class ArenaScene {
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.layoutBoards(false);
+    void warmArenaShaders(this.renderer, this.scene, this.camera, () => this.disposed || this.contextLost);
     this.lastTime = performance.now();
     if (this.rafId === 0) {
       this.rafId = requestAnimationFrame(this.tick);
@@ -1213,6 +1231,7 @@ export class ArenaScene {
   };
 
   dispose(): void {
+    this.disposed = true;
     if (this.rafId !== 0) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
@@ -1246,6 +1265,7 @@ export class ArenaScene {
     this.selfBoard.dispose();
     this.enemyBoard.dispose();
     this.placementTray.dispose();
+    this.releaseScanBadgePrewarm();
     this.environment.dispose();
     this.vfx.dispose();
     this.perfMonitor.dispose();

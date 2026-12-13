@@ -20,7 +20,11 @@ import {
 } from './resonator-meshes';
 import { buildNeonRectFrame, createNeonTubeMaterial } from './neon-tube';
 import { LaserReticle } from './reticle';
-import { createRulerTexture, createScanBadgeTexture } from './textures';
+import {
+  acquireScanBadgeTexture,
+  createRulerTexture,
+  releaseScanBadgeTexture,
+} from './textures';
 import { TileGrid, tileLocalPosition, type TileCellState } from './tile-grid';
 
 export type BoardSide = 'self' | 'enemy';
@@ -30,7 +34,14 @@ interface ScanOverlayHandle {
   key: string;
   label: string;
   group: THREE.Group;
-  texture: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+interface HologramEntry {
+  data: PlacedResonator;
+  cells: GridCoord[];
+  group: THREE.Group;
+  update: (time: number, lift?: number) => void;
   dispose: () => void;
 }
 
@@ -115,12 +126,13 @@ export class BoardView {
   private readonly previewLayer = new THREE.Group();
   private readonly tempShatterLayer = new THREE.Group();
 
-  private readonly resonators = new Map<string, { data: PlacedResonator; handle: AnimatedResonatorHandle }>();
-  private readonly occupiedCells = new Set<string>();
-  private readonly holograms = new Map<
+  private readonly resonators = new Map<
     string,
-    { data: PlacedResonator; group: THREE.Group; update: (time: number, lift?: number) => void; dispose: () => void }
+    { data: PlacedResonator; cells: GridCoord[]; handle: AnimatedResonatorHandle }
   >();
+  private readonly occupiedCells = new Set<string>();
+  private readonly holograms = new Map<string, HologramEntry>();
+  private readonly prebuiltHolograms = new Map<string, HologramEntry>();
   private readonly scanOverlays = new Map<string, ScanOverlayHandle>();
   private readonly embers = new Map<number, ActiveEmber>();
 
@@ -308,13 +320,30 @@ export class BoardView {
     return { row, col };
   }
 
-  private averageTileHeight(r: PlacedResonator): number {
-    const cells = getResonatorCells(r);
+  private averageTileHeightForCells(cells: readonly GridCoord[]): number {
+    const len = cells.length;
+    if (len === 0) return 0;
     let sum = 0;
-    for (const c of cells) {
+    for (let i = 0; i < len; i += 1) {
+      const c = cells[i]!;
       sum += this.tileGrid.heightAt(c.row, c.col);
     }
-    return cells.length > 0 ? sum / cells.length : 0;
+    return sum / len;
+  }
+
+  private averageTileHeight(r: PlacedResonator): number {
+    return this.averageTileHeightForCells(getResonatorCells(r));
+  }
+
+  /** Pre-builds a shattered resonator's EdgesGeometry hologram ahead of beam impact. */
+  prepareHologram(resonator: PlacedResonator, colorHex: number): void {
+    if (this.holograms.has(resonator.id) || this.prebuiltHolograms.has(resonator.id)) return;
+    const holo = createShatteredHologram(resonator, colorHex);
+    this.prebuiltHolograms.set(resonator.id, {
+      data: { ...resonator },
+      cells: getResonatorCells(resonator),
+      ...holo,
+    });
   }
 
   /** Temporarily materializes a 3D resonator (e.g., on enemy board right before shattering it). */
@@ -367,12 +396,13 @@ export class BoardView {
         handle.setDamage(hitCount / r.size);
         if (!instant) handle.triggerPlaceBounce();
         this.resonatorLayer.add(handle.group);
-        entry = { data: { ...r }, handle };
+        entry = { data: { ...r }, cells, handle };
         this.resonators.set(r.id, entry);
       } else {
         const rotated = Math.abs(entry.handle.targetYaw - yaw) > 0.01;
         const moved = entry.handle.targetPosition.distanceToSquared(center) > 0.01;
         entry.data = { ...r };
+        entry.cells = cells;
         entry.handle.setMode(colorMode);
         entry.handle.setDamage(hitCount / r.size);
         entry.handle.targetPosition.copy(center);
@@ -408,14 +438,28 @@ export class BoardView {
 
     for (const r of shattered) {
       keep.add(r.id);
-      for (const c of getResonatorCells(r)) {
+      const cells = getResonatorCells(r);
+      for (const c of cells) {
         sunkKeys.add(coordKey(c.row, c.col));
       }
       if (!this.holograms.has(r.id)) {
-        const holo = createShatteredHologram(r, colorHex);
-        this.hologramLayer.add(holo.group);
-        this.holograms.set(r.id, { data: { ...r }, ...holo });
+        const prebuilt = this.prebuiltHolograms.get(r.id);
+        if (prebuilt) {
+          this.prebuiltHolograms.delete(r.id);
+          this.hologramLayer.add(prebuilt.group);
+          this.holograms.set(r.id, prebuilt);
+        } else {
+          const holo = createShatteredHologram(r, colorHex);
+          this.hologramLayer.add(holo.group);
+          this.holograms.set(r.id, { data: { ...r }, cells, ...holo });
+        }
       }
+    }
+
+    // Discard unused prebuilt holograms when board resets (e.g., new match or lobby showcase)
+    if (shattered.length === 0 && this.prebuiltHolograms.size > 0) {
+      for (const prebuilt of this.prebuiltHolograms.values()) prebuilt.dispose();
+      this.prebuiltHolograms.clear();
     }
 
     for (const [id, holo] of this.holograms.entries()) {
@@ -604,7 +648,8 @@ export class BoardView {
       const border = createCornerBracketReticle(TILE_STEP * 2 - 0.12, accent);
       group.add(border.group);
 
-      const texture = createScanBadgeTexture(scan.label, this.anisotropy);
+      const badgeLabel = scan.label;
+      const texture = acquireScanBadgeTexture(badgeLabel, this.anisotropy);
       const badgeGeo = new THREE.PlaneGeometry(0.68, 0.68);
       const badgeMat = new THREE.MeshBasicMaterial({
         map: texture,
@@ -620,14 +665,13 @@ export class BoardView {
       this.scanLayer.add(group);
       this.scanOverlays.set(key, {
         key,
-        label: scan.label,
+        label: badgeLabel,
         group,
-        texture,
         dispose() {
           border.dispose();
           badgeGeo.dispose();
           badgeMat.dispose();
-          texture.dispose();
+          releaseScanBadgeTexture(badgeLabel);
         },
       });
     }
@@ -788,13 +832,13 @@ export class BoardView {
     this.tileGrid.update(time, dt, reducedMotion, this.activeTurnBoost, ghostRow, ghostCol);
 
     for (const entry of this.resonators.values()) {
-      entry.handle.baseY = this.averageTileHeight(entry.data);
+      entry.handle.baseY = this.averageTileHeightForCells(entry.cells);
       entry.handle.update(time, dt);
     }
     this.previewHandle?.update(time, dt);
 
     for (const holo of this.holograms.values()) {
-      holo.update(time, this.averageTileHeight(holo.data));
+      holo.update(time, this.averageTileHeightForCells(holo.cells));
     }
 
     // Animate flickering hit embers
@@ -830,6 +874,8 @@ export class BoardView {
     this.resonators.clear();
     for (const holo of this.holograms.values()) holo.dispose();
     this.holograms.clear();
+    for (const holo of this.prebuiltHolograms.values()) holo.dispose();
+    this.prebuiltHolograms.clear();
     for (const scan of this.scanOverlays.values()) scan.dispose();
     this.scanOverlays.clear();
     this.previewHandle?.dispose();

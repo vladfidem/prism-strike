@@ -6,17 +6,31 @@ export interface TechSurfaceMaps {
   dispose: () => void;
 }
 
-export function createRulerTexture(
+function scheduleFontRedraw(texture: THREE.CanvasTexture, redraw: () => void): void {
+  if (typeof document === 'undefined' || !document.fonts?.ready) return;
+  if (document.fonts.status === 'loaded') return;
+  let disposed = false;
+  const onDispose = () => {
+    disposed = true;
+  };
+  texture.addEventListener('dispose', onDispose);
+  void document.fonts.ready.then(() => {
+    texture.removeEventListener('dispose', onDispose);
+    if (disposed) return;
+    redraw();
+    texture.needsUpdate = true;
+  });
+}
+
+function drawRulerCanvas(
+  canvas: HTMLCanvasElement,
   labels: string[],
   horizontal: boolean,
   colorCss: string,
-  anisotropy = 4,
-): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
+): void {
   const stepPx = 192;
-  canvas.width = horizontal ? stepPx * 10 : 144;
-  canvas.height = horizontal ? 128 : stepPx * 10;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.font = '700 66px "JetBrains Mono", ui-monospace, monospace';
   ctx.textAlign = 'center';
@@ -35,20 +49,33 @@ export function createRulerTexture(
     ctx.shadowBlur = 12;
     ctx.fillText(label, x, y);
   });
+}
+
+export function createRulerTexture(
+  labels: string[],
+  horizontal: boolean,
+  colorCss: string,
+  anisotropy = 4,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  const stepPx = 192;
+  canvas.width = horizontal ? stepPx * 10 : 144;
+  canvas.height = horizontal ? 128 : stepPx * 10;
+  drawRulerCanvas(canvas, labels, horizontal, colorCss);
+
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = anisotropy;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
+  scheduleFontRedraw(texture, () => drawRulerCanvas(canvas, labels, horizontal, colorCss));
   return texture;
 }
 
-export function createCaptionTexture(text: string, colorCss: string, anisotropy = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1280;
-  canvas.height = 180;
-  const ctx = canvas.getContext('2d')!;
+function drawCaptionCanvas(canvas: HTMLCanvasElement, text: string, colorCss: string): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.font = '800 76px "Exo 2", system-ui, sans-serif';
   ctx.textAlign = 'center';
@@ -63,25 +90,34 @@ export function createCaptionTexture(text: string, colorCss: string, anisotropy 
   ctx.shadowColor = colorCss;
   ctx.shadowBlur = 16;
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+}
+
+export function createCaptionTexture(text: string, colorCss: string, anisotropy = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 180;
+  drawCaptionCanvas(canvas, text, colorCss);
+
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = anisotropy;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
+  scheduleFontRedraw(texture, () => drawCaptionCanvas(canvas, text, colorCss));
   return texture;
 }
 
-export function createScanBadgeTexture(label: string, anisotropy = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
+function drawScanBadgeCanvas(canvas: HTMLCanvasElement, label: string): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   ctx.clearRect(0, 0, 512, 512);
 
   const isZero = label === '0';
   const accent = isZero ? '#65b8d6' : label === '1' ? '#2ef2ff' : '#ffd644';
 
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
   ctx.fillStyle = isZero ? 'rgba(11, 24, 42, 0.78)' : 'rgba(16, 26, 48, 0.9)';
   ctx.strokeStyle = accent;
   ctx.lineWidth = 14;
@@ -105,13 +141,72 @@ export function createScanBadgeTexture(label: string, anisotropy = 4): THREE.Can
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, 256, 268);
+}
+
+export function createScanBadgeTexture(label: string, anisotropy = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  drawScanBadgeCanvas(canvas, label);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.anisotropy = anisotropy;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
+  scheduleFontRedraw(tex, () => drawScanBadgeCanvas(canvas, label));
   return tex;
+}
+
+interface CachedScanBadge {
+  texture: THREE.CanvasTexture;
+  refs: number;
+}
+
+const scanBadgeCache = new Map<string, CachedScanBadge>();
+const SCAN_BADGE_LABELS = ['0', '1', '2+'] as const;
+
+/**
+ * Ref-counted scan badge texture cache: only 3 labels ('0', '1', '2+') exist,
+ * eliminating mid-battle 512x512 canvas draws and GPU mipmap uploads.
+ */
+export function acquireScanBadgeTexture(label: string, anisotropy = 4): THREE.CanvasTexture {
+  const existing = scanBadgeCache.get(label);
+  if (existing) {
+    existing.refs += 1;
+    if (anisotropy > existing.texture.anisotropy) {
+      existing.texture.anisotropy = anisotropy;
+    }
+    return existing.texture;
+  }
+  const texture = createScanBadgeTexture(label, anisotropy);
+  scanBadgeCache.set(label, { texture, refs: 1 });
+  return texture;
+}
+
+export function releaseScanBadgeTexture(label: string): void {
+  const entry = scanBadgeCache.get(label);
+  if (!entry) return;
+  entry.refs -= 1;
+  if (entry.refs <= 0) {
+    entry.texture.dispose();
+    scanBadgeCache.delete(label);
+  }
+}
+
+/** Pre-creates and pins the 3 standard scan badges for the lifetime of an ArenaScene. */
+export function prewarmScanBadgeTextures(anisotropy = 4): () => void {
+  for (const label of SCAN_BADGE_LABELS) {
+    acquireScanBadgeTexture(label, anisotropy);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    for (const label of SCAN_BADGE_LABELS) {
+      releaseScanBadgeTexture(label);
+    }
+  };
 }
 
 export function createTechSurfaceMaps(anisotropy = 4): TechSurfaceMaps {
@@ -127,7 +222,7 @@ export function createTechSurfaceMaps(anisotropy = 4): TechSurfaceMaps {
 
   // Subtle horizontal brushed streaks
   for (let y = 0; y < size; y += 2) {
-    const tone = 72 + Math.floor(((Math.sin(y * 0.7) * 0.5 + 0.5) * 24 + ((y * 37) % 19)));
+    const tone = 72 + Math.floor((Math.sin(y * 0.7) * 0.5 + 0.5) * 24 + ((y * 37) % 19));
     rCtx.fillStyle = `rgb(${tone},${tone},${tone})`;
     rCtx.fillRect(0, y, size, 1);
   }

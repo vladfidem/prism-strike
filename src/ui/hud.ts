@@ -9,9 +9,10 @@ import type {
 import { DICTIONARIES, type Locale } from '../i18n';
 import type { LanInviteInfo } from '../net/lan-client';
 import type { BoardSide, TargetTool } from '../scene/board-view';
-import type { CameraViewMode } from '../scene/camera-rig';
+import { MAX_ZOOM, MIN_ZOOM, type CameraViewMode } from '../scene/camera-rig';
 import type { QualityPreset } from '../scene/quality';
 import {
+  formatZoomLabel,
   renderBattleScreen,
   renderHandoffScreen,
   renderLanSetupBody,
@@ -104,6 +105,9 @@ export interface HudActions {
 }
 
 export class HudView {
+  private lastHtml = '';
+  private patchedZoom: number | null = null;
+
   constructor(
     private readonly root: HTMLElement,
     private readonly actions: HudActions,
@@ -116,16 +120,44 @@ export class HudView {
     window.addEventListener('pointerdown', this.onWindowPointerDown);
   }
 
+  /** Targeted DOM patch for zoom readout & buttons without rebuilding the entire HUD. */
+  patchZoom(zoom: number): void {
+    this.patchedZoom = zoom;
+    const label = formatZoomLabel(zoom);
+    const canOut = zoom > MIN_ZOOM + 0.01;
+    const canIn = zoom < MAX_ZOOM - 0.01;
+
+    const valBtns = this.root.querySelectorAll<HTMLButtonElement>('.zoom-btn--val');
+    for (let i = 0; i < valBtns.length; i += 1) {
+      const el = valBtns[i]!;
+      if (el.textContent !== label) el.textContent = label;
+    }
+
+    const outBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-action="zoom-out"]');
+    for (let i = 0; i < outBtns.length; i += 1) {
+      outBtns[i]!.disabled = !canOut;
+    }
+
+    const inBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-action="zoom-in"]');
+    for (let i = 0; i < inBtns.length; i += 1) {
+      inBtns[i]!.disabled = !canIn;
+    }
+  }
+
   render(snap: HudSnapshot): void {
     const t = DICTIONARIES[snap.locale];
 
     // Preserve active room-code input caret when minor flags update on lan-setup
-    const activeEl = document.activeElement;
-    const keepJoinFocus = activeEl instanceof HTMLInputElement && activeEl.id === 'lan-code-input';
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    const keepJoinFocus =
+      typeof HTMLInputElement !== 'undefined' &&
+      activeEl instanceof HTMLInputElement &&
+      activeEl.id === 'lan-code-input';
     const selStart = keepJoinFocus ? activeEl.selectionStart : null;
 
+    let nextHtml: string;
     if (snap.screen === 'lobby' || snap.screen === 'lan-setup' || snap.screen === 'lan-waiting') {
-      this.root.innerHTML = `
+      nextHtml = `
         <header class="top-bar top-bar--lobby">
           ${renderUtilities(snap, t, { includeLeave: false, includeZoomInline: false, showDirectLang: true })}
         </header>
@@ -137,28 +169,32 @@ export class HudView {
         </main>
         <div></div>
       `;
+    } else if (snap.screen === 'placement') {
+      nextHtml = renderPlacementScreen(snap, t);
+    } else if (snap.screen === 'handoff') {
+      nextHtml = renderHandoffScreen(snap, t);
+    } else {
+      nextHtml = renderBattleScreen(snap, t);
+    }
 
-      if (keepJoinFocus) {
-        const input = this.root.querySelector<HTMLInputElement>('#lan-code-input');
-        if (input) {
-          input.focus();
-          if (selStart !== null) input.setSelectionRange(selStart, selStart);
-        }
+    if (nextHtml === this.lastHtml) {
+      if (this.patchedZoom !== null && this.patchedZoom !== snap.zoom) {
+        this.patchZoom(snap.zoom);
       }
       return;
     }
 
-    if (snap.screen === 'placement') {
-      this.root.innerHTML = renderPlacementScreen(snap, t);
-      return;
-    }
+    this.lastHtml = nextHtml;
+    this.patchedZoom = snap.zoom;
+    this.root.innerHTML = nextHtml;
 
-    if (snap.screen === 'handoff') {
-      this.root.innerHTML = renderHandoffScreen(snap, t);
-      return;
+    if (keepJoinFocus) {
+      const input = this.root.querySelector<HTMLInputElement>('#lan-code-input');
+      if (input) {
+        input.focus();
+        if (selStart !== null) input.setSelectionRange(selStart, selStart);
+      }
     }
-
-    this.root.innerHTML = renderBattleScreen(snap, t);
   }
 
   private onWindowPointerDown = (e: PointerEvent): void => {

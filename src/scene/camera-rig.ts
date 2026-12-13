@@ -36,9 +36,19 @@ export class CameraRig {
 
   private readonly parallaxTarget = new THREE.Vector2();
   private readonly parallaxCurrent = new THREE.Vector2();
+  private readonly panTarget = new THREE.Vector2();
+  private readonly panCurrent = new THREE.Vector2();
   private readonly desiredPos = new THREE.Vector3();
   private readonly desiredLook = new THREE.Vector3();
   private readonly scratchCenter = new THREE.Vector3();
+  private readonly scratchFrame = {
+    worldW: 33.2,
+    worldD: 15.2,
+    centerX: 0,
+    centerY: 0,
+    centerZ: 0,
+    extraLift: 0,
+  };
 
   private width = 1280;
   private height = 720;
@@ -50,6 +60,7 @@ export class CameraRig {
   private turnFocusCurrent = 0; // -1 = self, 0 = neutral, +1 = enemy
   private zoomTarget = MIN_ZOOM;
   private zoomCurrent = MIN_ZOOM;
+  private panActive = false;
   private shakeIntensity = 0;
   private initialized = false;
 
@@ -125,7 +136,11 @@ export class CameraRig {
   }
 
   setFocusMode(mode: CameraFocusMode): void {
+    const modeChanged = mode !== this.focusMode;
     this.focusMode = mode;
+    if (modeChanged || mode === 'lobby' || mode === 'victory') {
+      this.panTarget.set(0, 0);
+    }
     if (mode === 'lobby') {
       this.turnFocus = 'neutral';
       this.zoomTarget = MIN_ZOOM;
@@ -137,6 +152,7 @@ export class CameraRig {
       this.turnFocus = 'neutral';
       this.zoomTarget = MIN_ZOOM;
     }
+    this.clampPanTarget(this.zoomTarget);
   }
 
   setTurnFocus(side: TurnFocusSide): void {
@@ -159,13 +175,86 @@ export class CameraRig {
     return this.focusMode !== 'lobby';
   }
 
+  canPan(): boolean {
+    return this.focusMode !== 'lobby';
+  }
+
+  getPanBounds(zoom = this.zoomTarget): { maxX: number; maxZ: number } {
+    if (!this.canPan()) return { maxX: 0, maxZ: 0 };
+    const frame = this.computeFrameSpec();
+    const z = THREE.MathUtils.clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+    const overflowFrac = Math.max(0, 1 - 1 / z);
+    // Allow a gentle bounded nudge at 1x zoom, expanding smoothly with zoom so off-screen edges are always reachable
+    const baseX = Math.min(2.6, frame.worldW * 0.11);
+    const baseZ = Math.min(2.8, frame.worldD * 0.11);
+    return {
+      maxX: baseX + frame.worldW * 0.5 * overflowFrac,
+      maxZ: baseZ + frame.worldD * 0.5 * overflowFrac,
+    };
+  }
+
+  getPanOffset(): { x: number; z: number } {
+    return { x: this.panTarget.x, z: this.panTarget.y };
+  }
+
+  private clampPanTarget(zoom = this.zoomTarget): void {
+    const { maxX, maxZ } = this.getPanBounds(zoom);
+    this.panTarget.x = THREE.MathUtils.clamp(this.panTarget.x, -maxX, maxX);
+    this.panTarget.y = THREE.MathUtils.clamp(this.panTarget.y, -maxZ, maxZ);
+  }
+
+  setPan(x: number, z: number): { x: number; z: number } {
+    if (!this.canPan() || !Number.isFinite(x) || !Number.isFinite(z)) {
+      this.panTarget.set(0, 0);
+      return { x: 0, z: 0 };
+    }
+    this.panTarget.set(x, z);
+    this.clampPanTarget(this.zoomTarget);
+    return this.getPanOffset();
+  }
+
+  adjustPan(dx: number, dz: number): { x: number; z: number } {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) return this.getPanOffset();
+    return this.setPan(this.panTarget.x + dx, this.panTarget.y + dz);
+  }
+
+  panByScreenDelta(dxPx: number, dyPx: number): { x: number; z: number } {
+    if (!this.canPan() || !Number.isFinite(dxPx) || !Number.isFinite(dyPx)) {
+      return this.getPanOffset();
+    }
+    const frame = this.computeFrameSpec();
+    const aspect = Math.max(0.42, this.width / this.height);
+    const vFov = THREE.MathUtils.degToRad(this.fovDeg);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+    const distW = frame.worldW / (2 * Math.tan(hFov / 2));
+    const distH = frame.worldD / (2 * Math.tan(vFov / 2));
+    const zoomedDist = Math.max(distW, distH) / Math.max(MIN_ZOOM, this.zoomCurrent);
+    const pitchDeg = THREE.MathUtils.lerp(42.5, 89.4, this.topDownBlend);
+    const pitchSin = Math.max(0.45, Math.sin(THREE.MathUtils.degToRad(pitchDeg)));
+    const worldPerPx = (2 * zoomedDist * Math.tan(vFov / 2)) / Math.max(1, this.height);
+    // Natural map-style drag: dragging right (+dx) pulls the board right, shifting camera look left (-X)
+    const deltaX = -dxPx * worldPerPx;
+    const deltaZ = (-dyPx * worldPerPx) / pitchSin;
+    return this.adjustPan(deltaX, deltaZ);
+  }
+
+  setPanActive(active: boolean): void {
+    this.panActive = active;
+  }
+
+  resetPan(): void {
+    this.panTarget.set(0, 0);
+  }
+
   setZoom(next: number): number {
     if (!this.canZoom()) {
       this.zoomTarget = MIN_ZOOM;
+      this.panTarget.set(0, 0);
       return this.zoomTarget;
     }
     const clamped = Math.round(THREE.MathUtils.clamp(next, MIN_ZOOM, MAX_ZOOM) * 100) / 100;
     this.zoomTarget = clamped;
+    this.clampPanTarget(this.zoomTarget);
     return this.zoomTarget;
   }
 
@@ -175,6 +264,7 @@ export class CameraRig {
 
   resetZoom(): number {
     this.zoomTarget = MIN_ZOOM;
+    this.panTarget.set(0, 0);
     return this.zoomTarget;
   }
 
@@ -204,58 +294,109 @@ export class CameraRig {
     this.desiredPos.set(look.x, y, look.z + z);
   }
 
-  computeDesiredPose(): { pos: THREE.Vector3; look: THREE.Vector3 } {
+  private computeFrameSpec(): {
+    worldW: number;
+    worldD: number;
+    centerX: number;
+    centerY: number;
+    centerZ: number;
+    extraLift: number;
+  } {
     const portrait = this.isPortrait();
     const td = this.topDownBlend;
+    const out = this.scratchFrame;
 
     if (this.focusMode === 'placement') {
       // Frame BOTH the player's defense grid AND the physical 3D resonator tray
       if (portrait) {
         // Own board sits at bottom (z = +4.35), 3D tray sits above (z = -6.55).
         // Shift look target toward +Z so both lift into the upper free space and row 10 stays well above the mobile bottom dock (incl. iOS Safari chrome).
-        this.scratchCenter.set(0, 0, THREE.MathUtils.lerp(3.9, 3.05, td));
-        this.computeFitSpan(THREE.MathUtils.lerp(15.4, 15.6, td), THREE.MathUtils.lerp(29.8, 37.8, td), this.scratchCenter, 0.3);
+        out.centerX = 0;
+        out.centerY = 0;
+        out.centerZ = THREE.MathUtils.lerp(3.9, 3.05, td);
+        out.worldW = THREE.MathUtils.lerp(15.4, 15.6, td);
+        out.worldD = THREE.MathUtils.lerp(29.8, 37.8, td);
+        out.extraLift = 0.3;
       } else {
-        this.scratchCenter.set(-0.55, 0, THREE.MathUtils.lerp(0.55, 0.65, td));
-        this.computeFitSpan(THREE.MathUtils.lerp(30.2, 27.8, td), THREE.MathUtils.lerp(15.6, 17.6, td), this.scratchCenter, 0);
+        out.centerX = -0.55;
+        out.centerY = 0;
+        out.centerZ = THREE.MathUtils.lerp(0.55, 0.65, td);
+        out.worldW = THREE.MathUtils.lerp(30.2, 27.8, td);
+        out.worldD = THREE.MathUtils.lerp(15.6, 17.6, td);
+        out.extraLift = 0;
       }
-      return { pos: this.desiredPos, look: this.desiredLook };
+      return out;
     }
 
     if (this.focusMode === 'quick-battle') {
       if (portrait) {
-        this.scratchCenter.set(0, 0, 6.8 + 0.35);
-        this.computeFitSpan(THREE.MathUtils.lerp(15.0, 13.8, td), THREE.MathUtils.lerp(13.6, 15.8, td), this.scratchCenter, 0.1);
+        out.centerX = 0;
+        out.centerY = 0;
+        out.centerZ = 6.8 + 0.35;
+        out.worldW = THREE.MathUtils.lerp(15.0, 13.8, td);
+        out.worldD = THREE.MathUtils.lerp(13.6, 15.8, td);
+        out.extraLift = 0.1;
       } else {
-        this.scratchCenter.set(7.25, 0, 0.15);
-        this.computeFitSpan(THREE.MathUtils.lerp(15.2, 14.2, td), THREE.MathUtils.lerp(13.0, 15.2, td), this.scratchCenter, 0);
+        out.centerX = 7.25;
+        out.centerY = 0;
+        out.centerZ = 0.15;
+        out.worldW = THREE.MathUtils.lerp(15.2, 14.2, td);
+        out.worldD = THREE.MathUtils.lerp(13.0, 15.2, td);
+        out.extraLift = 0;
       }
-      return { pos: this.desiredPos, look: this.desiredLook };
+      return out;
     }
 
     if (this.focusMode === 'lobby') {
       // Shift desktop look target left so BOTH level showcase boards sit cleanly to the right of the left lobby panel
       if (portrait) {
-        this.scratchCenter.set(0, 0, -0.6);
-        this.computeFitSpan(THREE.MathUtils.lerp(15.6, 14.4, td), THREE.MathUtils.lerp(22.6, 26.8, td), this.scratchCenter, 0.45);
+        out.centerX = 0;
+        out.centerY = 0;
+        out.centerZ = -0.6;
+        out.worldW = THREE.MathUtils.lerp(15.6, 14.4, td);
+        out.worldD = THREE.MathUtils.lerp(22.6, 26.8, td);
+        out.extraLift = 0.45;
       } else {
-        this.scratchCenter.set(-7.7, -0.1, 0.15);
-        this.computeFitSpan(THREE.MathUtils.lerp(37.8, 35.0, td), THREE.MathUtils.lerp(18.0, 18.8, td), this.scratchCenter, -0.5);
+        out.centerX = -7.7;
+        out.centerY = -0.1;
+        out.centerZ = 0.15;
+        out.worldW = THREE.MathUtils.lerp(37.8, 35.0, td);
+        out.worldD = THREE.MathUtils.lerp(18.0, 18.8, td);
+        out.extraLift = -0.5;
       }
-      return { pos: this.desiredPos, look: this.desiredLook };
+      return out;
     }
 
     // Standard side-by-side (desktop) or stacked (portrait) battle & victory with gentle turn focus
     const zoomExtra = Math.max(0, this.zoomCurrent - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM);
     if (portrait) {
       const biasZ = this.turnFocusCurrent * (1.55 + zoomExtra * 1.4) * (1 - td * 0.72);
-      this.scratchCenter.set(0, 0, THREE.MathUtils.lerp(0.2, -1.65, td) + biasZ);
-      this.computeFitSpan(THREE.MathUtils.lerp(15.2, 15.0, td), THREE.MathUtils.lerp(27.2, 35.4, td), this.scratchCenter, 0.35);
+      out.centerX = 0;
+      out.centerY = 0;
+      out.centerZ = THREE.MathUtils.lerp(0.2, -1.65, td) + biasZ;
+      out.worldW = THREE.MathUtils.lerp(15.2, 15.0, td);
+      out.worldD = THREE.MathUtils.lerp(27.2, 35.4, td);
+      out.extraLift = 0.35;
     } else {
       const biasX = this.turnFocusCurrent * (1.25 + zoomExtra * 1.55) * (1 - td * 0.78);
-      this.scratchCenter.set(biasX, 0, 0.15);
-      this.computeFitSpan(THREE.MathUtils.lerp(33.2, 29.6, td), THREE.MathUtils.lerp(15.2, 16.0, td), this.scratchCenter, 0);
+      out.centerX = biasX;
+      out.centerY = 0;
+      out.centerZ = 0.15;
+      out.worldW = THREE.MathUtils.lerp(33.2, 29.6, td);
+      out.worldD = THREE.MathUtils.lerp(15.2, 16.0, td);
+      out.extraLift = 0;
     }
+    return out;
+  }
+
+  computeDesiredPose(): { pos: THREE.Vector3; look: THREE.Vector3 } {
+    const frame = this.computeFrameSpec();
+    this.scratchCenter.set(
+      frame.centerX + this.panCurrent.x,
+      frame.centerY,
+      frame.centerZ + this.panCurrent.y,
+    );
+    this.computeFitSpan(frame.worldW, frame.worldD, this.scratchCenter, frame.extraLift);
     return { pos: this.desiredPos, look: this.desiredLook };
   }
 
@@ -263,6 +404,8 @@ export class CameraRig {
     this.turnFocusCurrent = this.turnFocus === 'enemy' ? 1 : this.turnFocus === 'self' ? -1 : 0;
     this.topDownBlend = this.viewMode === 'topdown' ? 1 : 0;
     this.zoomCurrent = this.zoomTarget;
+    this.clampPanTarget(this.zoomTarget);
+    this.panCurrent.copy(this.panTarget);
     this.computeDesiredPose();
     this.posCurrent.copy(this.desiredPos);
     this.lookCurrent.copy(this.desiredLook);
@@ -274,18 +417,24 @@ export class CameraRig {
     const focusAlpha = 1 - Math.exp(-2.8 * dt);
     const viewAlpha = reducedMotion ? 1 : 1 - Math.exp(-6.8 * dt);
     const zoomAlpha = 1 - Math.exp(-7.5 * dt);
-    const followAlpha = 1 - Math.exp(-5.4 * dt);
+    const panAlpha = 1 - Math.exp(-(this.panActive ? 22.0 : 10.0) * dt);
+    const followAlpha = 1 - Math.exp(-(this.panActive ? 15.0 : 5.4) * dt);
     const parallaxAlpha = 1 - Math.exp(-4.2 * dt);
 
     this.turnFocusCurrent += (targetBias - this.turnFocusCurrent) * focusAlpha;
     this.topDownBlend += (targetTopDown - this.topDownBlend) * viewAlpha;
     this.zoomCurrent += (this.zoomTarget - this.zoomCurrent) * zoomAlpha;
+    this.clampPanTarget(this.zoomTarget);
+    this.panCurrent.lerp(this.panTarget, panAlpha);
 
     this.computeDesiredPose();
 
     const perspectiveFactor = 1 - this.topDownBlend;
+    const panParallaxScale = this.panActive ? 0.2 : 1;
     const parallaxStrength =
-      reducedMotion ? 0 : (this.focusMode === 'lobby' ? 1.15 : 0.65 / this.zoomCurrent) * perspectiveFactor;
+      reducedMotion
+        ? 0
+        : (this.focusMode === 'lobby' ? 1.15 : 0.65 / this.zoomCurrent) * perspectiveFactor * panParallaxScale;
     this.parallaxCurrent.lerp(this.parallaxTarget, parallaxAlpha);
     this.desiredPos.x += this.parallaxCurrent.x * parallaxStrength * 1.4;
     this.desiredPos.y -= this.parallaxCurrent.y * parallaxStrength * 0.52;

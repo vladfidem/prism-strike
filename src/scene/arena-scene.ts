@@ -79,11 +79,16 @@ export class ArenaScene {
   private hitStopRemaining = 0;
   private lastHoveredKey = '';
 
-  // Single-pointer & 2-finger pinch tracking
+  // Single-pointer pan & 2-finger pinch-pan tracking
   private readonly activePointers = new Map<number, { x: number; y: number }>();
   private pinchStartDist: number | null = null;
   private pinchStartZoom = 1;
+  private pinchLastMid: { x: number; y: number } | null = null;
   private isPinching = false;
+
+  private isPanning = false;
+  private panPointerId: number | null = null;
+  private lastPanPos: { x: number; y: number } | null = null;
 
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerDownSide: BoardSide | null = null;
@@ -290,6 +295,14 @@ export class ArenaScene {
     const next = this.cameraRig.resetZoom();
     this.callbacks.onZoomChange?.(next);
     return next;
+  }
+
+  panBy(dxWorld: number, dzWorld: number): void {
+    this.cameraRig.adjustPan(dxWorld, dzWorld);
+  }
+
+  resetPan(): void {
+    this.cameraRig.resetPan();
   }
 
   getCameraViewMode(): CameraViewMode {
@@ -642,6 +655,15 @@ export class ArenaScene {
     return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
+  private pinchMidpoint(): { x: number; y: number } | null {
+    if (this.activePointers.size < 2) return null;
+    const iter = this.activePointers.values();
+    const a = iter.next().value;
+    const b = iter.next().value;
+    if (!a || !b) return null;
+    return { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+  }
+
   private raycastTray(clientX: number, clientY: number): { id: string; type: ResonatorType } | null {
     if (!this.placementTray.isInteractable()) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -652,7 +674,39 @@ export class ArenaScene {
     return this.placementTray.raycastSlot(this.raycaster);
   }
 
+  private endCameraPan(): void {
+    if (!this.isPanning) return;
+    this.isPanning = false;
+    this.panPointerId = null;
+    this.lastPanPos = null;
+    if (!this.isPinching) {
+      this.cameraRig.setPanActive(false);
+    }
+    this.renderer.domElement.style.cursor = 'crosshair';
+  }
+
+  private startCameraPan(e: PointerEvent): void {
+    this.isPanning = true;
+    this.panPointerId = e.pointerId;
+    this.cameraRig.setPanActive(true);
+    const origin = this.lastPanPos ?? this.pointerDownPos;
+    if (origin) {
+      this.cameraRig.panByScreenDelta(e.clientX - origin.x, e.clientY - origin.y);
+    }
+    this.lastPanPos = { x: e.clientX, y: e.clientY };
+    this.pointerDownPos = null;
+    this.pointerDownSide = null;
+    this.pointerDownCoord = null;
+    this.pointerDownTrayType = null;
+    this.lastHoveredKey = '';
+    this.latestHoverSide = null;
+    this.latestHoverCoord = null;
+    this.callbacks.onCellHover(null, null);
+    this.renderer.domElement.style.cursor = 'grabbing';
+  }
+
   private cancelSinglePointerAction(): void {
+    this.endCameraPan();
     if (this.isDraggingPlacement || this.externalDragging) {
       this.isDraggingPlacement = false;
       this.externalDragging = false;
@@ -662,20 +716,39 @@ export class ArenaScene {
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
     this.pointerDownTrayType = null;
+    this.lastPanPos = null;
+    this.panPointerId = null;
   }
 
   private onPointerMove(e: PointerEvent): void {
     if (this.activePointers.has(e.pointerId)) {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.isPinching && this.pinchStartDist !== null) {
-        const currentDist = this.pinchDistance();
-        if (currentDist && this.pinchStartDist > 8) {
-          const ratio = currentDist / this.pinchStartDist;
-          const next = this.cameraRig.setZoom(this.pinchStartZoom * ratio);
-          this.callbacks.onZoomChange?.(next);
+      if (this.isPinching) {
+        if (this.pinchStartDist !== null) {
+          const currentDist = this.pinchDistance();
+          if (currentDist && this.pinchStartDist > 8) {
+            const ratio = currentDist / this.pinchStartDist;
+            const next = this.cameraRig.setZoom(this.pinchStartZoom * ratio);
+            this.callbacks.onZoomChange?.(next);
+          }
+          const mid = this.pinchMidpoint();
+          if (mid && this.pinchLastMid && this.cameraRig.canPan()) {
+            this.cameraRig.panByScreenDelta(mid.x - this.pinchLastMid.x, mid.y - this.pinchLastMid.y);
+          }
+          this.pinchLastMid = mid;
         }
         return;
       }
+    }
+
+    if (this.isPanning) {
+      if (this.panPointerId === null || e.pointerId === this.panPointerId) {
+        if (this.lastPanPos) {
+          this.cameraRig.panByScreenDelta(e.clientX - this.lastPanPos.x, e.clientY - this.lastPanPos.y);
+          this.lastPanPos = { x: e.clientX, y: e.clientY };
+        }
+      }
+      return;
     }
 
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -683,6 +756,24 @@ export class ArenaScene {
       const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
       const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
       this.cameraRig.setParallaxTarget(nx, ny);
+    }
+
+    if (this.pointerDownPos && !this.isDraggingPlacement) {
+      const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+      const dragThreshold = e.pointerType === 'touch' ? 9 : 7;
+      if (moved >= dragThreshold) {
+        if (this.pointerDownTrayType) {
+          const tType = this.pointerDownTrayType;
+          this.pointerDownTrayType = null;
+          this.isDraggingPlacement = true;
+          this.callbacks.onTrayDragStart?.(tType);
+        } else if (this.pointerDownSide === 'self' && this.pointerDownCoord) {
+          this.isDraggingPlacement = this.callbacks.onPlacementDragStart(this.pointerDownCoord);
+        } else if (this.pointerDownSide === null && this.cameraRig.canPan()) {
+          this.startCameraPan(e);
+          return;
+        }
+      }
     }
 
     const overCanvas = e.target === this.renderer.domElement || this.isDraggingPlacement;
@@ -701,26 +792,12 @@ export class ArenaScene {
     this.placementTray.setHoveredSlot(trayHit?.id ?? null);
     this.renderer.domElement.style.cursor = this.isDraggingPlacement
       ? 'grabbing'
-      : trayHit
+      : trayHit || (!hit && this.cameraRig.canPan())
         ? 'grab'
         : 'crosshair';
 
     this.latestHoverSide = hit?.side ?? null;
     this.latestHoverCoord = hit?.coord ?? null;
-
-    if (this.pointerDownPos && !this.isDraggingPlacement) {
-      const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
-      if (moved >= 7) {
-        if (this.pointerDownTrayType) {
-          const tType = this.pointerDownTrayType;
-          this.pointerDownTrayType = null;
-          this.isDraggingPlacement = true;
-          this.callbacks.onTrayDragStart?.(tType);
-        } else if (this.pointerDownSide === 'self' && this.pointerDownCoord) {
-          this.isDraggingPlacement = this.callbacks.onPlacementDragStart(this.pointerDownCoord);
-        }
-      }
-    }
 
     const key = hit ? `${hit.side}:${hit.coord.row},${hit.coord.col}` : '';
     if (key !== this.lastHoveredKey) {
@@ -736,12 +813,23 @@ export class ArenaScene {
         this.isPinching = true;
         this.pinchStartDist = this.pinchDistance();
         this.pinchStartZoom = this.cameraRig.getTargetZoom();
+        this.pinchLastMid = this.pinchMidpoint();
         this.cancelSinglePointerAction();
+        this.cameraRig.setPanActive(true);
         return;
       }
     }
 
+    if (e.button === 1 && this.cameraRig.canPan()) {
+      e.preventDefault();
+      this.lastPanPos = { x: e.clientX, y: e.clientY };
+      this.startCameraPan(e);
+      return;
+    }
+
     if (e.button !== 0) return;
+    this.lastPanPos = { x: e.clientX, y: e.clientY };
+
     const trayHit = this.raycastTray(e.clientX, e.clientY);
     if (trayHit) {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -752,13 +840,22 @@ export class ArenaScene {
     }
 
     const hit = this.raycastBoards(e.clientX, e.clientY);
-    if (!hit) return;
-    this.pointerDownPos = { x: e.clientX, y: e.clientY };
-    this.pointerDownSide = hit.side;
-    this.pointerDownCoord = hit.coord;
-    this.pointerDownTrayType = null;
-    this.latestHoverSide = hit.side;
-    this.latestHoverCoord = hit.coord;
+    if (hit) {
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.pointerDownSide = hit.side;
+      this.pointerDownCoord = hit.coord;
+      this.pointerDownTrayType = null;
+      this.latestHoverSide = hit.side;
+      this.latestHoverCoord = hit.coord;
+      return;
+    }
+
+    if (this.cameraRig.canPan()) {
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.pointerDownSide = null;
+      this.pointerDownCoord = null;
+      this.pointerDownTrayType = null;
+    }
   }
 
   private onPointerUp(e: PointerEvent): void {
@@ -767,12 +864,21 @@ export class ArenaScene {
       if (this.isPinching) {
         if (this.activePointers.size < 2) {
           this.pinchStartDist = null;
+          this.pinchLastMid = null;
           if (this.activePointers.size === 0) {
             this.isPinching = false;
+            this.cameraRig.setPanActive(false);
           }
         }
         return;
       }
+    }
+
+    if (this.isPanning) {
+      if (this.panPointerId === null || e.pointerId === this.panPointerId) {
+        this.endCameraPan();
+      }
+      return;
     }
 
     if (this.isDraggingPlacement) {
@@ -784,6 +890,7 @@ export class ArenaScene {
       this.pointerDownSide = null;
       this.pointerDownCoord = null;
       this.pointerDownTrayType = null;
+      this.lastPanPos = null;
       this.renderer.domElement.style.cursor = 'crosshair';
       this.callbacks.onPlacementDragEnd(dropCoord);
       return;
@@ -793,6 +900,7 @@ export class ArenaScene {
       const clickedType = this.pointerDownTrayType;
       this.pointerDownTrayType = null;
       this.pointerDownPos = null;
+      this.lastPanPos = null;
       this.callbacks.onTraySelect?.(clickedType);
       return;
     }
@@ -812,6 +920,7 @@ export class ArenaScene {
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
     this.pointerDownTrayType = null;
+    this.lastPanPos = null;
   }
 
   private onPointerCancel(e: PointerEvent): void {
@@ -819,6 +928,8 @@ export class ArenaScene {
     if (this.activePointers.size === 0) {
       this.isPinching = false;
       this.pinchStartDist = null;
+      this.pinchLastMid = null;
+      this.cameraRig.setPanActive(false);
     }
     this.cancelSinglePointerAction();
   }

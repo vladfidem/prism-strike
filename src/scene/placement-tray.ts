@@ -5,6 +5,7 @@ import {
   type PlacedResonator,
   type ResonatorType,
 } from '../game/engine.mjs';
+import { buildNeonRectFrame, createNeonTubeMaterial } from './neon-tube';
 import {
   TILE_STEP,
   createResonatorMesh,
@@ -70,41 +71,28 @@ export class PlacementTray {
 
     const plate = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(trayW, 0.22, trayD)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x090d22, metalness: 0.86, roughness: 0.38 })),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x090d22, metalness: 0.86, roughness: 0.38, fog: false })),
     );
     plate.position.y = -0.22;
     this.group.add(plate);
 
-    // Smooth 3D HDR neon perimeter tubes (replaces aliased 1px LineSegments), luminance-tuned to match board rails
-    const rimMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: COLOR_CYAN.clone().multiplyScalar(1.26),
-        toneMapped: false,
-      }),
-    );
-    const halfW = trayW / 2 + 0.04;
-    const halfD = trayD / 2 + 0.04;
-    const railHGeo = trackGeo(new THREE.BoxGeometry(trayW + 0.12, 0.048, 0.048));
-    const railVGeo = trackGeo(new THREE.BoxGeometry(0.048, 0.048, trayD + 0.12));
-    for (const s of [-1, 1]) {
-      const hRail = new THREE.Mesh(railHGeo, rimMat);
-      hRail.position.set(0, -0.11, s * halfD);
-      const vRail = new THREE.Mesh(railVGeo, rimMat);
-      vRail.position.set(s * halfW, -0.11, 0);
-      this.group.add(hRail, vRail);
-    }
-    const cornerPostGeo = trackGeo(new THREE.BoxGeometry(0.042, 0.24, 0.042));
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const post = new THREE.Mesh(cornerPostGeo, rimMat);
-        post.position.set(sx * halfW, -0.22, sz * halfD);
-        this.group.add(post);
-      }
-    }
+    // Smooth cylindrical HDR neon perimeter tubes with analytical soft edges and fog disabled
+    const rimMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44));
+    buildNeonRectFrame(this.group, {
+      width: trayW + 0.08,
+      depth: trayD + 0.08,
+      y: -0.11,
+      radius: 0.034,
+      material: rimMat,
+      strutHeight: 0.24,
+      strutY: -0.22,
+      strutRadius: 0.024,
+      trackGeo,
+    });
 
     // Localized crisp caption tilted gently toward camera
     const captionTex = createCaptionTexture(caption, 'rgba(180, 249, 255, 0.96)', anisotropy);
-    this.captionMat = trackMat(new THREE.MeshBasicMaterial({ map: captionTex, transparent: true, depthWrite: false }));
+    this.captionMat = trackMat(new THREE.MeshBasicMaterial({ map: captionTex, transparent: true, depthWrite: false, fog: false }));
     const captionMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(6.0, 0.84)), this.captionMat);
     captionMesh.rotation.x = -Math.PI / 3.1;
     captionMesh.position.set(0, 0.05, -trayD / 2 - 0.56);
@@ -136,6 +124,7 @@ export class PlacementTray {
             transparent: true,
             opacity: 0.55,
             toneMapped: false,
+            fog: false,
           }),
         );
         const pad = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(span - 0.14, 0.78)), padMat);

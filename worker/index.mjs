@@ -217,12 +217,18 @@ export class PrismRoom extends DurableObject {
     }
 
     if (action === 'join') {
+      // Prefer a fully open slot; if none, allow a player to take over a disconnected slot
+      // immediately while the remaining player is still waiting in the room.
       const openSlot =
         !this.playerSocket(1) && room.tokens[1] === null
           ? 1
           : !this.playerSocket(0) && room.tokens[0] === null
             ? 0
-            : -1;
+            : !this.playerSocket(1)
+              ? 1
+              : !this.playerSocket(0)
+                ? 0
+                : -1;
       if (openSlot === -1) {
         return rejectSocket('room-full');
       }

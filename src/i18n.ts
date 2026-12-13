@@ -37,6 +37,8 @@ export interface Dictionary {
   lanErrorRoomFull: string;
   lanErrorGeneric: string;
   opponentDisconnected: string;
+  opponentLeftRoomTitle: string;
+  opponentLeftRoomHint: string;
   reconnectingNotice: string;
   peerReconnectingNotice: string;
   placementTitle: (playerLabel: string) => string;
@@ -107,6 +109,10 @@ export interface Dictionary {
   zoomInLabel: string;
   zoomOutLabel: string;
   zoomResetLabel: string;
+  cameraViewLabel: string;
+  cameraView3D: string;
+  cameraViewTop: string;
+  cameraViewToggleAria: string;
   popupHit: string;
   popupChain: (combo: number) => string;
   popupShattered: string;
@@ -159,7 +165,9 @@ const UK: Dictionary = {
   lanErrorRoomNotFound: 'Кімнату з таким кодом не знайдено.',
   lanErrorRoomFull: 'У цій кімнаті вже двоє гравців.',
   lanErrorGeneric: 'Помилка мережі. Спробуйте ще раз.',
-  opponentDisconnected: 'Суперник відключився від кімнати.',
+  opponentDisconnected: 'З’єднання з кімнатою втрачено.',
+  opponentLeftRoomTitle: 'Суперник вийшов із кімнати',
+  opponentLeftRoomHint: 'Кімната відкрита — суперник або інший гравець може зайти за цим кодом і продовжити партію:',
   reconnectingNotice: 'Відновлюємо з’єднання з кімнатою…',
   peerReconnectingNotice: 'Суперник відновлює зв’язок…',
   placementTitle: (playerLabel) => `Розстановка щита: ${playerLabel}`,
@@ -230,6 +238,10 @@ const UK: Dictionary = {
   zoomInLabel: 'Наблизити',
   zoomOutLabel: 'Віддалити',
   zoomResetLabel: 'Скинути масштаб',
+  cameraViewLabel: 'Камера',
+  cameraView3D: '3D',
+  cameraViewTop: 'Зверху',
+  cameraViewToggleAria: 'Перемкнути вигляд камери: 3D / Зверху (V)',
   popupHit: 'ВЛУЧАННЯ!',
   popupChain: (combo) => `${combo}× СЕРІЯ!`,
   popupShattered: 'ЗНИЩЕНО!',
@@ -286,7 +298,9 @@ const EN: Dictionary = {
   lanErrorRoomNotFound: 'No room found with that code.',
   lanErrorRoomFull: 'That room already has two players.',
   lanErrorGeneric: 'Network error. Please try again.',
-  opponentDisconnected: 'Opponent disconnected from the room.',
+  opponentDisconnected: 'Connection to the room was lost.',
+  opponentLeftRoomTitle: 'Opponent left the room',
+  opponentLeftRoomHint: 'Room stays open — the opponent or another player can join with this code and continue the match:',
   reconnectingNotice: 'Reconnecting to room…',
   peerReconnectingNotice: 'Opponent is reconnecting…',
   placementTitle: (playerLabel) => `Deploy matrix: ${playerLabel}`,
@@ -357,6 +371,10 @@ const EN: Dictionary = {
   zoomInLabel: 'Zoom in',
   zoomOutLabel: 'Zoom out',
   zoomResetLabel: 'Reset zoom',
+  cameraViewLabel: 'Camera',
+  cameraView3D: '3D',
+  cameraViewTop: 'Top',
+  cameraViewToggleAria: 'Toggle camera view: 3D / Top-down (V)',
   popupHit: 'HIT!',
   popupChain: (combo) => `${combo}× CHAIN!`,
   popupShattered: 'SHATTERED!',

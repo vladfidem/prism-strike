@@ -179,12 +179,18 @@ export function createLanHub(options = {}) {
       sendJson(ws, { type: 'error', reason: 'room-not-found' });
       return;
     }
+    // Prefer a fully open slot; if none, allow a player to take over a disconnected slot
+    // immediately while the remaining player is still waiting in the room.
     const openSlot =
       room.sockets[1] === null && room.tokens[1] === null
         ? 1
         : room.sockets[0] === null && room.tokens[0] === null
           ? 0
-          : -1;
+          : room.sockets[1] === null
+            ? 1
+            : room.sockets[0] === null
+              ? 0
+              : -1;
     if (openSlot === -1) {
       sendJson(ws, { type: 'error', reason: 'room-full' });
       return;

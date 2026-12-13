@@ -81,6 +81,7 @@ export class PrismStrikeApp {
   private copiedLink = false;
   private waitingRematch = false;
   private peerDisconnected = false;
+  private peerLeftOpenRoom = false;
   private reconnecting = false;
   private peerReconnecting = false;
 
@@ -112,13 +113,13 @@ export class PrismStrikeApp {
           }
         },
       },
-      { self: t.ownMatrix, enemy: t.enemyMatrix, tray: t.placementTrayCaption },
+      { tray: t.placementTrayCaption },
     );
 
     this.placement = new PlacementController(
       this.arena,
       this.sound,
-      () => this.screen === 'placement' && !this.isWaitingLanFleet(),
+      () => this.screen === 'placement' && !this.isWaitingLanFleet() && !this.peerLeftOpenRoom,
       () => this.renderHud(),
     );
 
@@ -128,7 +129,7 @@ export class PrismStrikeApp {
       setDisplayedView: (view) => {
         this.displayedView = view;
       },
-      isActiveSession: () => this.screen !== 'lobby' && !this.peerDisconnected,
+      isActiveSession: () => this.screen !== 'lobby' && !this.peerDisconnected && !this.peerLeftOpenRoom,
       syncSceneFromView: (view, immediate) => this.syncSceneFromView(view, immediate),
       onRenderHud: () => this.renderHud(),
       onResolutionComplete: (result, resolvedView) => this.finalizeResolution(result, resolvedView),
@@ -138,6 +139,14 @@ export class PrismStrikeApp {
       onToggleLocale: () => this.toggleLocale(),
       onSetLocale: (locale) => this.setLocale(locale),
       onSetQuality: (preset) => this.setQuality(preset),
+      onSetCameraView: (mode) => {
+        this.arena.setCameraViewMode(mode);
+        this.renderHud();
+      },
+      onToggleCameraView: () => {
+        this.arena.toggleCameraViewMode();
+        this.renderHud();
+      },
       onToggleSettings: () => {
         this.settingsOpen = !this.settingsOpen;
         if (this.settingsOpen) this.fleetPopoverSide = null;
@@ -292,6 +301,13 @@ export class PrismStrikeApp {
       return;
     }
 
+    if (e.code === 'KeyV' && (this.screen === 'placement' || this.screen === 'battle')) {
+      this.arena.toggleCameraViewMode();
+      this.sound.playUiClick();
+      this.renderHud();
+      return;
+    }
+
     if (e.code === 'Escape' && this.leaveConfirmOpen) {
       this.leaveConfirmOpen = false;
       this.renderHud();
@@ -377,7 +393,7 @@ export class PrismStrikeApp {
     document.documentElement.lang = this.locale;
     const t = DICTIONARIES[this.locale];
     this.stageEl.setAttribute('aria-label', t.stageAriaLabel);
-    this.arena.setCaptions(t.ownMatrix, t.enemyMatrix, t.placementTrayCaption);
+    this.arena.setTrayCaption(t.placementTrayCaption);
     this.renderHud();
   }
 
@@ -391,7 +407,7 @@ export class PrismStrikeApp {
       this.screen === 'battle' ||
       this.screen === 'handoff' ||
       (this.screen === 'placement' && (this.mode === 'lan' || this.placement.draftFleet.length > 0));
-    if (needsConfirm && !this.peerDisconnected) {
+    if (needsConfirm && !this.peerDisconnected && !this.peerLeftOpenRoom) {
       this.leaveConfirmOpen = true;
       this.settingsOpen = false;
       this.fleetPopoverSide = null;
@@ -416,6 +432,7 @@ export class PrismStrikeApp {
     this.copiedLink = false;
     this.waitingRematch = false;
     this.peerDisconnected = false;
+    this.peerLeftOpenRoom = false;
     this.reconnecting = false;
     this.peerReconnecting = false;
     this.ghostActive = false;
@@ -477,6 +494,7 @@ export class PrismStrikeApp {
     this.roomCode = '';
     this.lanInvite = null;
     this.peerDisconnected = false;
+    this.peerLeftOpenRoom = false;
     this.reconnecting = false;
     this.peerReconnecting = false;
     this.screen = 'lan-setup';
@@ -555,7 +573,28 @@ export class PrismStrikeApp {
       this.roomCode = event.code;
       this.overdriveEnabled = event.overdriveEnabled;
       this.lanBusy = false;
+      this.peerLeftOpenRoom = false;
+      this.peerDisconnected = false;
       this.cleanUrlRoomParam();
+      void fetchLanInvite(event.code)
+        .then((info) => {
+          if (this.roomCode === event.code) {
+            this.lanInvite = info;
+          }
+        })
+        .catch(() => undefined);
+      return;
+    }
+
+    if (event.type === 'peer_joined') {
+      const wasOpenWaiting = this.peerLeftOpenRoom || this.peerReconnecting;
+      this.peerLeftOpenRoom = false;
+      this.peerReconnecting = false;
+      this.peerDisconnected = false;
+      if (wasOpenWaiting) {
+        this.sound.playConfirm();
+      }
+      this.renderHud();
       return;
     }
 
@@ -582,6 +621,7 @@ export class PrismStrikeApp {
 
     if (event.type === 'peer_reconnected') {
       this.peerReconnecting = false;
+      this.peerLeftOpenRoom = false;
       this.renderHud();
       return;
     }
@@ -596,11 +636,34 @@ export class PrismStrikeApp {
       return;
     }
 
-    if (event.type === 'peer_left' || event.type === 'disconnected') {
+    if (event.type === 'peer_left') {
+      this.clearTimers();
+      this.awaitingLanAction = false;
+      this.peerReconnecting = false;
+      this.peerLeftOpenRoom = true;
+      this.ghostActive = false;
+      this.arena.setOpponentGhostCursor(null);
+      this.sound.setPulseState(false, 0);
+      if (this.roomCode && !this.lanInvite) {
+        void fetchLanInvite(this.roomCode)
+          .then((info) => {
+            if (this.roomCode === event.code) {
+              this.lanInvite = info;
+              this.renderHud();
+            }
+          })
+          .catch(() => undefined);
+      }
+      this.renderHud();
+      return;
+    }
+
+    if (event.type === 'disconnected') {
       this.clearTimers();
       this.awaitingLanAction = false;
       this.reconnecting = false;
       this.peerReconnecting = false;
+      this.peerLeftOpenRoom = false;
       this.peerDisconnected = true;
       this.ghostActive = false;
       this.arena.setOpponentGhostCursor(null);
@@ -631,10 +694,18 @@ export class PrismStrikeApp {
       const prevPhase = this.displayedView?.phase;
       this.displayedView = event.state;
       this.waitingRematch = false;
+      if (event.connectedCount >= 2) {
+        this.peerLeftOpenRoom = false;
+        this.peerReconnecting = false;
+        this.peerDisconnected = false;
+      }
 
       if (event.state.phase === 'placement') {
         if (this.screen !== 'placement' || prevPhase === 'finished') {
           this.beginPlacement(event.state.viewerIndex);
+          if (event.state.self.ready && event.state.self.resonators.length > 0) {
+            this.arena.syncPlacementBoard(event.state.self.resonators, true);
+          }
         } else {
           this.renderHud();
         }
@@ -817,6 +888,7 @@ export class PrismStrikeApp {
       this.awaitingLanAction ||
       this.shieldTargetLabel !== null ||
       this.peerDisconnected ||
+      this.peerLeftOpenRoom ||
       this.reconnecting
     ) {
       return false;
@@ -1071,6 +1143,7 @@ export class PrismStrikeApp {
       locale: this.locale,
       muted: this.sound.isMuted(),
       qualityPreset: this.arena.getQualityPreset(),
+      cameraViewMode: this.arena.getCameraViewMode(),
       settingsOpen: this.settingsOpen,
       fleetPopoverSide: this.fleetPopoverSide,
       zoom: this.zoomLevel,
@@ -1105,6 +1178,7 @@ export class PrismStrikeApp {
       ghostActive: this.ghostActive,
       waitingRematch: this.waitingRematch,
       peerDisconnected: this.peerDisconnected,
+      peerLeftOpenRoom: this.peerLeftOpenRoom,
     });
   }
 

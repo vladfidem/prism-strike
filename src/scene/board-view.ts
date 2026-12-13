@@ -18,8 +18,9 @@ import {
   resonatorCenterLocal,
   type AnimatedResonatorHandle,
 } from './resonator-meshes';
+import { buildNeonRectFrame, createNeonTubeMaterial } from './neon-tube';
 import { LaserReticle } from './reticle';
-import { createCaptionTexture, createRulerTexture, createScanBadgeTexture } from './textures';
+import { createRulerTexture, createScanBadgeTexture } from './textures';
 import { TileGrid, tileLocalPosition, type TileCellState } from './tile-grid';
 
 export type BoardSide = 'self' | 'enemy';
@@ -62,6 +63,7 @@ function createCornerBracketReticle(span: number, colorHex: number): { group: TH
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
+    fog: false,
   });
 
   const barH = new THREE.PlaneGeometry(arm, thick);
@@ -130,8 +132,7 @@ export class BoardView {
   private ghostCoord: GridCoord | null = null;
 
   private readonly cloakMesh: THREE.Mesh;
-  private readonly rimRailMat: THREE.MeshBasicMaterial;
-  private readonly captionMat: THREE.MeshBasicMaterial;
+  private readonly rimTubeMat: THREE.ShaderMaterial;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly ownedTextures: THREE.Texture[] = [];
@@ -141,10 +142,11 @@ export class BoardView {
   private shown = 1;
   private showGoal = 1;
   private activeTurnBoost = 1;
+  private activeTurnCurrent = 1;
 
   private readonly scratchPos = new THREE.Vector3();
 
-  constructor(side: BoardSide, caption: string, anisotropy = 4) {
+  constructor(side: BoardSide, anisotropy = 4) {
     this.side = side;
     this.anisotropy = anisotropy;
     this.accentHex = side === 'self' ? 0x12f2ff : 0xff2bd6;
@@ -166,38 +168,26 @@ export class BoardView {
     // Leaves open space under the 10×10 grid so sunken miss tiles & VOID rings remain fully visible
     const underPlate = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(frameSpan + 0.16, 0.28, frameSpan + 0.16)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0x070818, metalness: 0.88, roughness: 0.42 })),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x070818, metalness: 0.88, roughness: 0.42, fog: false })),
     );
     underPlate.position.y = -1.16;
     this.group.add(underPlate);
 
-    // Smooth HDR neon perimeter tubes positioned with generous clearance around A–J / 1–10 rulers
-    this.rimRailMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: this.accentColor.clone().multiplyScalar(side === 'self' ? 1.32 : 2.65),
-        toneMapped: false,
-      }),
-    );
-    const halfRail = frameSpan / 2 + 0.04;
-    const railHGeo = trackGeo(new THREE.BoxGeometry(frameSpan + 0.14, 0.048, 0.048));
-    const railVGeo = trackGeo(new THREE.BoxGeometry(0.048, 0.048, frameSpan + 0.14));
-    for (const s of [-1, 1]) {
-      const hRail = new THREE.Mesh(railHGeo, this.rimRailMat);
-      hRail.position.set(0, -0.28, s * halfRail);
-      const vRail = new THREE.Mesh(railVGeo, this.rimRailMat);
-      vRail.position.set(s * halfRail, -0.28, 0);
-      this.group.add(hRail, vRail);
-    }
-
-    // Corner suspension struts connecting perimeter rail to hover baseplate
-    const strutGeo = trackGeo(new THREE.BoxGeometry(0.036, 0.88, 0.036));
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const strut = new THREE.Mesh(strutGeo, this.rimRailMat);
-        strut.position.set(sx * halfRail, -0.72, sz * halfRail);
-        this.group.add(strut);
-      }
-    }
+    // Smooth cylindrical HDR neon perimeter tubes with analytical soft edges and fog disabled
+    // so glow stays completely steady from near to far edge at every camera zoom level.
+    this.rimTubeMat = trackMat(createNeonTubeMaterial(this.accentColor, side === 'self' ? 1.52 : 2.85));
+    const railSpan = frameSpan + 0.08;
+    buildNeonRectFrame(this.group, {
+      width: railSpan,
+      depth: railSpan,
+      y: -0.28,
+      radius: 0.036,
+      material: this.rimTubeMat,
+      strutHeight: 0.88,
+      strutY: -0.72,
+      strutRadius: 0.024,
+      trackGeo,
+    });
 
     // HiDPI coordinate rulers cleanly clear of the glowing perimeter rail at both desktop & portrait camera pitches
     const rulerCss = side === 'self' ? '#b8faff' : '#ffb8e8';
@@ -207,7 +197,7 @@ export class BoardView {
 
     const colStrip = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(gridSpan, 0.52)),
-      trackMat(new THREE.MeshBasicMaterial({ map: colTex, transparent: true, depthWrite: false })),
+      trackMat(new THREE.MeshBasicMaterial({ map: colTex, transparent: true, depthWrite: false, fog: false })),
     );
     colStrip.rotation.x = -Math.PI / 2;
     colStrip.position.set(0, 0.06, -gridSpan / 2 - 0.34);
@@ -216,21 +206,12 @@ export class BoardView {
 
     const rowStrip = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(0.54, gridSpan)),
-      trackMat(new THREE.MeshBasicMaterial({ map: rowTex, transparent: true, depthWrite: false })),
+      trackMat(new THREE.MeshBasicMaterial({ map: rowTex, transparent: true, depthWrite: false, fog: false })),
     );
     rowStrip.rotation.x = -Math.PI / 2;
     rowStrip.position.set(-gridSpan / 2 - 0.44, 0.06, 0);
     rowStrip.renderOrder = 2;
     this.group.add(rowStrip);
-
-    // Front deck caption strip positioned cleanly ahead of the front neon rail
-    const captionTex = createCaptionTexture(caption, this.captionColorCss(), anisotropy);
-    this.captionMat = trackMat(new THREE.MeshBasicMaterial({ map: captionTex, transparent: true, depthWrite: false }));
-    const captionMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.0, 0.96)), this.captionMat);
-    captionMesh.rotation.x = -Math.PI / 3.05;
-    captionMesh.position.set(0, 0.05, halfRail + 0.68);
-    captionMesh.renderOrder = 2;
-    this.group.add(captionMesh);
 
     // Dual-InstancedMesh 10×10 beveled tile matrix + HDR neon rims (2 draw calls total!)
     this.tileGrid = new TileGrid(side, this.accentHex);
@@ -287,17 +268,6 @@ export class BoardView {
     this.cloakMesh.position.y = 0.08;
     this.cloakMesh.visible = false;
     this.group.add(this.cloakMesh);
-  }
-
-  private captionColorCss(): string {
-    return this.side === 'self' ? 'rgba(182, 249, 255, 0.98)' : 'rgba(255, 178, 226, 0.98)';
-  }
-
-  setCaption(text: string): void {
-    const oldMap = this.captionMat.map;
-    this.captionMat.map = createCaptionTexture(text, this.captionColorCss(), this.anisotropy);
-    this.captionMat.needsUpdate = true;
-    oldMap?.dispose();
   }
 
   setCloaked(cloaked: boolean): void {
@@ -516,6 +486,7 @@ export class BoardView {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           toneMapped: false,
+          fog: false,
         }),
       );
       const dot = new THREE.Mesh(
@@ -527,6 +498,7 @@ export class BoardView {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           toneMapped: false,
+          fog: false,
         }),
       );
       g.add(outer, dot);
@@ -548,6 +520,7 @@ export class BoardView {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           toneMapped: false,
+          fog: false,
         }),
       );
       g.add(diamond);
@@ -574,6 +547,7 @@ export class BoardView {
             blending: THREE.AdditiveBlending,
             depthWrite: false,
             toneMapped: false,
+            fog: false,
             side: THREE.DoubleSide,
           }),
         );
@@ -586,6 +560,7 @@ export class BoardView {
             blending: THREE.AdditiveBlending,
             depthWrite: false,
             toneMapped: false,
+            fog: false,
           }),
         );
         core.position.y = 0.12;
@@ -838,13 +813,11 @@ export class BoardView {
       (this.cloakMesh.material as THREE.MeshBasicMaterial).opacity = 0.1 + Math.sin(time * 3.1) * 0.035;
     }
 
-    // Luminance-balanced perimeter neon tube: cyan (linear lum ~0.71) vs magenta (linear lum ~0.28)
-    // produces an identical crisp, subtle neon halo on both boards without blowing out cyan into haze.
-    const turnPulse = this.activeTurnBoost > 0 && !reducedMotion ? 0.5 + Math.sin(time * 3.0) * 0.5 : 0;
-    const baseRail = this.side === 'self' ? 1.16 : 2.35;
-    const activeRailBoost = this.side === 'self' ? 0.24 + turnPulse * 0.12 : 0.65 + turnPulse * 0.28;
-    const railScale = baseRail + this.activeTurnBoost * activeRailBoost;
-    this.rimRailMat.color.copy(this.accentColor).multiplyScalar(railScale);
+    // Steady, non-pulsing luminance-balanced perimeter neon glow (smoothly dims slightly on inactive turn)
+    this.activeTurnCurrent += (this.activeTurnBoost - this.activeTurnCurrent) * (1 - Math.exp(-realDt * 7.5));
+    const baseRail = this.side === 'self' ? 1.28 : 2.35;
+    const activeRailBoost = this.side === 'self' ? 0.24 : 0.52;
+    this.rimTubeMat.uniforms.uIntensity!.value = baseRail + this.activeTurnCurrent * activeRailBoost;
   }
 
   dispose(): void {
@@ -867,6 +840,5 @@ export class BoardView {
     for (const g of this.ownedGeometries) g.dispose();
     for (const m of this.ownedMaterials) m.dispose();
     for (const t of this.ownedTextures) t.dispose();
-    this.captionMat.map?.dispose();
   }
 }

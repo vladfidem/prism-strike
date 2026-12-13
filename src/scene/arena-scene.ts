@@ -14,7 +14,10 @@ import { BoardView, type BoardSide, type TargetTool } from './board-view';
 import {
   CameraRig,
   ZOOM_STEP,
+  loadCameraViewMode,
+  saveCameraViewMode,
   type CameraFocusMode,
+  type CameraViewMode,
   type TurnFocusSide,
 } from './camera-rig';
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
@@ -30,7 +33,7 @@ import { TILE_STEP } from './resonator-meshes';
 import { PlacementTray } from './placement-tray';
 import { ArenaVfx, type PopupTone } from './vfx';
 
-export type { CameraFocusMode, TurnFocusSide };
+export type { CameraFocusMode, CameraViewMode, TurnFocusSide };
 
 export interface ArenaCallbacks {
   onCellHover: (side: BoardSide | null, coord: GridCoord | null) => void;
@@ -109,7 +112,7 @@ export class ArenaScene {
     private readonly container: HTMLElement,
     popupContainer: HTMLElement,
     private readonly callbacks: ArenaCallbacks,
-    captions: { self: string; enemy: string; tray?: string },
+    captions: { tray?: string },
   ) {
     const initialSize = this.measureContainer();
     this.width = initialSize.w;
@@ -125,6 +128,7 @@ export class ArenaScene {
 
     this.camera = new THREE.PerspectiveCamera(36, this.width / this.height, 0.5, 180);
     this.cameraRig = new CameraRig(this.width, this.height, 36);
+    this.cameraRig.setViewMode(loadCameraViewMode());
 
     // antialias: false because EffectComposer renders offscreen; avoids wasted backbuffer MSAA
     this.renderer = new THREE.WebGLRenderer({
@@ -152,8 +156,8 @@ export class ArenaScene {
     const maxAniso = Math.min(this.qualityProfile.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy());
 
     // Dual floating matrices + physical 3D placement staging tray
-    this.selfBoard = new BoardView('self', captions.self, maxAniso);
-    this.enemyBoard = new BoardView('enemy', captions.enemy, maxAniso);
+    this.selfBoard = new BoardView('self', maxAniso);
+    this.enemyBoard = new BoardView('enemy', maxAniso);
     this.placementTray = new PlacementTray(captions.tray ?? 'RESONATORS', maxAniso);
     this.scene.add(this.selfBoard.group, this.enemyBoard.group, this.placementTray.group);
     this.layoutBoards(true);
@@ -288,6 +292,22 @@ export class ArenaScene {
     return next;
   }
 
+  getCameraViewMode(): CameraViewMode {
+    return this.cameraRig.getViewMode();
+  }
+
+  setCameraViewMode(mode: CameraViewMode): CameraViewMode {
+    this.cameraRig.setViewMode(mode);
+    saveCameraViewMode(mode);
+    return mode;
+  }
+
+  toggleCameraViewMode(): CameraViewMode {
+    const next = this.cameraRig.toggleViewMode();
+    saveCameraViewMode(next);
+    return next;
+  }
+
   getQualityPreset(): QualityPreset {
     return this.qualityPreset;
   }
@@ -314,12 +334,8 @@ export class ArenaScene {
     );
   }
 
-  setCaptions(selfCaption: string, enemyCaption: string, trayCaption?: string): void {
-    this.selfBoard.setCaption(selfCaption);
-    this.enemyBoard.setCaption(enemyCaption);
-    if (trayCaption !== undefined) {
-      this.placementTray.setCaption(trayCaption);
-    }
+  setTrayCaption(trayCaption: string): void {
+    this.placementTray.setCaption(trayCaption);
   }
 
   setPlacementSelectedType(type: ResonatorType | null): void {

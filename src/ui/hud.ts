@@ -9,6 +9,7 @@ import type {
 import { DICTIONARIES, type Locale } from '../i18n';
 import type { LanInviteInfo } from '../net/lan-client';
 import type { BoardSide, TargetTool } from '../scene/board-view';
+import type { CameraViewMode } from '../scene/camera-rig';
 import type { QualityPreset } from '../scene/quality';
 import {
   renderBattleScreen,
@@ -27,6 +28,7 @@ export interface HudSnapshot {
   locale: Locale;
   muted: boolean;
   qualityPreset: QualityPreset;
+  cameraViewMode: CameraViewMode;
   settingsOpen: boolean;
   fleetPopoverSide: BoardSide | null;
   zoom: number;
@@ -61,12 +63,15 @@ export interface HudSnapshot {
   ghostActive: boolean;
   waitingRematch: boolean;
   peerDisconnected: boolean;
+  peerLeftOpenRoom: boolean;
 }
 
 export interface HudActions {
   onToggleLocale: () => void;
   onSetLocale: (locale: Locale) => void;
   onSetQuality: (preset: QualityPreset) => void;
+  onSetCameraView: (mode: CameraViewMode) => void;
+  onToggleCameraView: () => void;
   onToggleSettings: () => void;
   onToggleFleetPopover: (side: BoardSide) => void;
   onClosePopovers: () => void;
@@ -172,13 +177,19 @@ export class HudView {
       return;
     }
     const btn = target.closest<HTMLElement>(
-      '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality], [data-set-bot-difficulty]',
+      '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality], [data-set-camera-view], [data-set-bot-difficulty]',
     );
     if (!btn) return;
 
     const setBotDiff = btn.dataset.setBotDifficulty as BotDifficulty | undefined;
     if (setBotDiff === 'cadet' || setBotDiff === 'operator' || setBotDiff === 'architect') {
       this.actions.onSetBotDifficulty(setBotDiff);
+      return;
+    }
+
+    const setCameraView = btn.dataset.setCameraView as CameraViewMode | undefined;
+    if (setCameraView === 'perspective' || setCameraView === 'topdown') {
+      this.actions.onSetCameraView(setCameraView);
       return;
     }
 
@@ -199,6 +210,9 @@ export class HudView {
       switch (action) {
         case 'toggle-locale':
           this.actions.onToggleLocale();
+          break;
+        case 'toggle-camera-view':
+          this.actions.onToggleCameraView();
           break;
         case 'toggle-settings':
           this.actions.onToggleSettings();

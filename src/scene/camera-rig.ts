@@ -2,10 +2,33 @@ import * as THREE from 'three';
 
 export type CameraFocusMode = 'lobby' | 'placement' | 'battle' | 'quick-battle' | 'victory';
 export type TurnFocusSide = 'self' | 'enemy' | 'neutral';
+export type CameraViewMode = 'perspective' | 'topdown';
 
 export const MIN_ZOOM = 1.0;
 export const MAX_ZOOM = 1.55;
 export const ZOOM_STEP = 0.15;
+
+const VIEW_STORAGE_KEY = 'prism-strike:camera-view';
+
+export function loadCameraViewMode(): CameraViewMode {
+  if (typeof window === 'undefined') return 'perspective';
+  try {
+    const raw = window.localStorage.getItem(VIEW_STORAGE_KEY);
+    if (raw === 'perspective' || raw === 'topdown') return raw;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'perspective';
+}
+
+export function saveCameraViewMode(mode: CameraViewMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(VIEW_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 export class CameraRig {
   readonly posCurrent = new THREE.Vector3(0, 22, 24);
@@ -21,6 +44,8 @@ export class CameraRig {
   private height = 720;
   private fovDeg = 36;
   private focusMode: CameraFocusMode = 'lobby';
+  private viewMode: CameraViewMode = 'perspective';
+  private topDownBlend = 0; // 0 = 42.5° 3D perspective, 1 = 89.4° vertical top-down
   private turnFocus: TurnFocusSide = 'neutral';
   private turnFocusCurrent = 0; // -1 = self, 0 = neutral, +1 = enemy
   private zoomTarget = MIN_ZOOM;
@@ -48,10 +73,17 @@ export class CameraRig {
 
   getBoardTargets(outSelf: THREE.Vector3, outEnemy: THREE.Vector3): void {
     if (this.isPortrait()) {
-      // Portrait UX: interactive enemy target board sits at the bottom (closer & larger for thumb aim),
-      // while informational own defense matrix sits cleanly above it.
-      outSelf.set(0, 0, -7.35);
-      outEnemy.set(0, 0, 7.35);
+      if (this.focusMode === 'placement') {
+        // Mobile portrait placement: own defense grid sits at bottom for comfortable thumb reach,
+        // while the 3D resonator tray sits cleanly above it.
+        outSelf.set(0, 0, 4.35);
+        outEnemy.set(0, 0, -8.5);
+      } else {
+        // Portrait battle/lobby: interactive enemy target board sits at the bottom (closer & larger for thumb aim),
+        // while own defense matrix sits cleanly above it.
+        outSelf.set(0, 0, -6.8);
+        outEnemy.set(0, 0, 6.8);
+      }
     } else {
       // Desktop: keep both matrices strictly level on the same horizontal plane (y = 0, z = 0)
       outSelf.set(-7.25, 0, 0);
@@ -62,10 +94,23 @@ export class CameraRig {
   /** World placement coordinates for the 3D resonator staging tray (replaces enemy board slot during placement). */
   getTrayTarget(outTray: THREE.Vector3): void {
     if (this.isPortrait()) {
-      outTray.set(0, 0, 5.25);
+      outTray.set(0, 0, -6.55);
     } else {
       outTray.set(6.85, 0, 0);
     }
+  }
+
+  getViewMode(): CameraViewMode {
+    return this.viewMode;
+  }
+
+  setViewMode(mode: CameraViewMode): void {
+    this.viewMode = mode;
+  }
+
+  toggleViewMode(): CameraViewMode {
+    this.viewMode = this.viewMode === 'perspective' ? 'topdown' : 'perspective';
+    return this.viewMode;
   }
 
   setViewport(width: number, height: number): boolean {
@@ -150,8 +195,10 @@ export class CameraRig {
     const distH = worldD / (2 * Math.tan(vFov / 2));
     const baseDist = Math.max(distW, distH);
     const zoomedDist = baseDist / this.zoomCurrent;
-    const pitch = THREE.MathUtils.degToRad(42.5);
-    const y = Math.sin(pitch) * zoomedDist + extraLift;
+    const pitchDeg = THREE.MathUtils.lerp(42.5, 89.4, this.topDownBlend);
+    const pitch = THREE.MathUtils.degToRad(pitchDeg);
+    const lift = extraLift * (1 - this.topDownBlend);
+    const y = Math.sin(pitch) * zoomedDist + lift;
     const z = Math.cos(pitch) * zoomedDist;
     this.desiredLook.copy(look);
     this.desiredPos.set(look.x, y, look.z + z);
@@ -159,26 +206,28 @@ export class CameraRig {
 
   computeDesiredPose(): { pos: THREE.Vector3; look: THREE.Vector3 } {
     const portrait = this.isPortrait();
+    const td = this.topDownBlend;
 
     if (this.focusMode === 'placement') {
       // Frame BOTH the player's defense grid AND the physical 3D resonator tray
       if (portrait) {
-        this.scratchCenter.set(0, 0, -0.55);
-        this.computeFitSpan(15.8, 26.8, this.scratchCenter, 0.45);
+        // Own board sits at bottom (z = +4.35), 3D tray sits above (z = -6.55); frame cleanly between top HUD & bottom dock
+        this.scratchCenter.set(0, 0, THREE.MathUtils.lerp(2.2, 1.55, td));
+        this.computeFitSpan(THREE.MathUtils.lerp(14.8, 15.2, td), THREE.MathUtils.lerp(26.2, 35.6, td), this.scratchCenter, 0.35);
       } else {
-        this.scratchCenter.set(-0.55, 0, 0.45);
-        this.computeFitSpan(30.8, 16.2, this.scratchCenter, 0);
+        this.scratchCenter.set(-0.55, 0, THREE.MathUtils.lerp(0.55, 0.65, td));
+        this.computeFitSpan(THREE.MathUtils.lerp(30.2, 27.8, td), THREE.MathUtils.lerp(15.6, 17.6, td), this.scratchCenter, 0);
       }
       return { pos: this.desiredPos, look: this.desiredLook };
     }
 
     if (this.focusMode === 'quick-battle') {
       if (portrait) {
-        this.scratchCenter.set(0, 0, 7.35 + 0.55);
-        this.computeFitSpan(15.8, 14.0, this.scratchCenter, 0.1);
+        this.scratchCenter.set(0, 0, 6.8 + 0.35);
+        this.computeFitSpan(THREE.MathUtils.lerp(15.0, 13.8, td), THREE.MathUtils.lerp(13.6, 15.8, td), this.scratchCenter, 0.1);
       } else {
-        this.scratchCenter.set(7.25, 0, 0.45);
-        this.computeFitSpan(15.6, 13.2, this.scratchCenter, 0);
+        this.scratchCenter.set(7.25, 0, 0.15);
+        this.computeFitSpan(THREE.MathUtils.lerp(15.2, 14.2, td), THREE.MathUtils.lerp(13.0, 15.2, td), this.scratchCenter, 0);
       }
       return { pos: this.desiredPos, look: this.desiredLook };
     }
@@ -186,11 +235,11 @@ export class CameraRig {
     if (this.focusMode === 'lobby') {
       // Shift desktop look target left so BOTH level showcase boards sit cleanly to the right of the left lobby panel
       if (portrait) {
-        this.scratchCenter.set(0, 0, -0.8);
-        this.computeFitSpan(16.2, 23.4, this.scratchCenter, 0.5);
+        this.scratchCenter.set(0, 0, -0.6);
+        this.computeFitSpan(THREE.MathUtils.lerp(15.6, 14.4, td), THREE.MathUtils.lerp(22.6, 26.8, td), this.scratchCenter, 0.45);
       } else {
-        this.scratchCenter.set(-7.7, -0.1, 0.35);
-        this.computeFitSpan(38.4, 18.6, this.scratchCenter, -0.6);
+        this.scratchCenter.set(-7.7, -0.1, 0.15);
+        this.computeFitSpan(THREE.MathUtils.lerp(37.8, 35.0, td), THREE.MathUtils.lerp(18.0, 18.8, td), this.scratchCenter, -0.5);
       }
       return { pos: this.desiredPos, look: this.desiredLook };
     }
@@ -198,19 +247,20 @@ export class CameraRig {
     // Standard side-by-side (desktop) or stacked (portrait) battle & victory with gentle turn focus
     const zoomExtra = Math.max(0, this.zoomCurrent - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM);
     if (portrait) {
-      const biasZ = this.turnFocusCurrent * (1.7 + zoomExtra * 1.45);
-      this.scratchCenter.set(0, 0, 0.35 + biasZ);
-      this.computeFitSpan(16.0, 28.8, this.scratchCenter, 0.45);
+      const biasZ = this.turnFocusCurrent * (1.55 + zoomExtra * 1.4) * (1 - td * 0.72);
+      this.scratchCenter.set(0, 0, THREE.MathUtils.lerp(0.2, -1.65, td) + biasZ);
+      this.computeFitSpan(THREE.MathUtils.lerp(15.2, 15.0, td), THREE.MathUtils.lerp(27.2, 35.4, td), this.scratchCenter, 0.35);
     } else {
-      const biasX = this.turnFocusCurrent * (1.35 + zoomExtra * 1.55);
-      this.scratchCenter.set(biasX, 0, 0.4);
-      this.computeFitSpan(34.4, 16.4, this.scratchCenter, 0);
+      const biasX = this.turnFocusCurrent * (1.25 + zoomExtra * 1.55) * (1 - td * 0.78);
+      this.scratchCenter.set(biasX, 0, 0.15);
+      this.computeFitSpan(THREE.MathUtils.lerp(33.2, 29.6, td), THREE.MathUtils.lerp(15.2, 16.0, td), this.scratchCenter, 0);
     }
     return { pos: this.desiredPos, look: this.desiredLook };
   }
 
   snapToDesired(): void {
     this.turnFocusCurrent = this.turnFocus === 'enemy' ? 1 : this.turnFocus === 'self' ? -1 : 0;
+    this.topDownBlend = this.viewMode === 'topdown' ? 1 : 0;
     this.zoomCurrent = this.zoomTarget;
     this.computeDesiredPose();
     this.posCurrent.copy(this.desiredPos);
@@ -219,25 +269,30 @@ export class CameraRig {
 
   update(camera: THREE.PerspectiveCamera, simTime: number, dt: number, reducedMotion: boolean): void {
     const targetBias = this.turnFocus === 'enemy' ? 1 : this.turnFocus === 'self' ? -1 : 0;
+    const targetTopDown = this.viewMode === 'topdown' ? 1 : 0;
     const focusAlpha = 1 - Math.exp(-2.8 * dt);
+    const viewAlpha = reducedMotion ? 1 : 1 - Math.exp(-6.8 * dt);
     const zoomAlpha = 1 - Math.exp(-7.5 * dt);
     const followAlpha = 1 - Math.exp(-5.4 * dt);
     const parallaxAlpha = 1 - Math.exp(-4.2 * dt);
 
     this.turnFocusCurrent += (targetBias - this.turnFocusCurrent) * focusAlpha;
+    this.topDownBlend += (targetTopDown - this.topDownBlend) * viewAlpha;
     this.zoomCurrent += (this.zoomTarget - this.zoomCurrent) * zoomAlpha;
 
     this.computeDesiredPose();
 
-    const parallaxStrength = reducedMotion ? 0 : this.focusMode === 'lobby' ? 1.15 : 0.65 / this.zoomCurrent;
+    const perspectiveFactor = 1 - this.topDownBlend;
+    const parallaxStrength =
+      reducedMotion ? 0 : (this.focusMode === 'lobby' ? 1.15 : 0.65 / this.zoomCurrent) * perspectiveFactor;
     this.parallaxCurrent.lerp(this.parallaxTarget, parallaxAlpha);
     this.desiredPos.x += this.parallaxCurrent.x * parallaxStrength * 1.4;
     this.desiredPos.y -= this.parallaxCurrent.y * parallaxStrength * 0.52;
     this.desiredPos.z += this.parallaxCurrent.y * parallaxStrength * 0.72;
 
-    if (this.focusMode === 'lobby' && !reducedMotion) {
-      this.desiredPos.x += Math.sin(simTime * 0.34) * 0.65;
-      this.desiredPos.z += Math.cos(simTime * 0.27) * 0.45;
+    if (this.focusMode === 'lobby' && !reducedMotion && perspectiveFactor > 0.05) {
+      this.desiredPos.x += Math.sin(simTime * 0.34) * 0.65 * perspectiveFactor;
+      this.desiredPos.z += Math.cos(simTime * 0.27) * 0.45 * perspectiveFactor;
     }
 
     this.posCurrent.lerp(this.desiredPos, followAlpha);

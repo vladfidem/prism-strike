@@ -3,7 +3,7 @@ export type QualityPreset = 'auto' | 'high' | 'medium';
 export interface ResolvedQualityProfile {
   preset: QualityPreset;
   effectiveTier: 'high' | 'medium';
-  aaMode: 'smaa' | 'fxaa';
+  msaaSamples: number;
   pixelRatioCap: number;
   bloomEnabled: boolean;
   bloomScale: number;
@@ -63,7 +63,7 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
     return {
       preset,
       effectiveTier: 'medium',
-      aaMode: 'fxaa',
+      msaaSamples: 2,
       pixelRatioCap: isMobile ? 1.35 : 1.5,
       bloomEnabled: true,
       bloomScale: 0.62,
@@ -78,7 +78,7 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
     return {
       preset,
       effectiveTier: 'high',
-      aaMode: isMobile ? 'fxaa' : 'smaa',
+      msaaSamples: isMobile ? 2 : 4,
       pixelRatioCap: isIos ? 1.85 : 2,
       bloomEnabled: true,
       bloomScale: isMobile ? 0.68 : 0.85,
@@ -89,12 +89,12 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
     };
   }
 
-  // Auto: zero MSAA ping-pong overhead, screen-space SMAA/FXAA for silky 60/120fps on mobile and desktop
+  // Auto: single-target scene MSAA resolved once before bloom (zero MSAA overhead on post passes)
   if (isIos || isMobile) {
     return {
       preset: 'auto',
       effectiveTier: 'medium',
-      aaMode: 'fxaa',
+      msaaSamples: 2,
       pixelRatioCap: isIos ? 1.75 : 1.65,
       bloomEnabled: true,
       bloomScale: 0.66,
@@ -108,7 +108,7 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
   return {
     preset: 'auto',
     effectiveTier: 'high',
-    aaMode: 'smaa',
+    msaaSamples: 4,
     pixelRatioCap: 2,
     bloomEnabled: true,
     bloomScale: 0.85,

@@ -135,6 +135,7 @@ export function createResonatorMesh(
         emissive: 0x000000,
         transparent: pal.transparent,
         opacity: pal.hullOpacity,
+        fog: false,
       }),
     );
     housings.push(m);
@@ -152,6 +153,7 @@ export function createResonatorMesh(
         opacity: pal.glassOpacity,
         depthWrite: false,
         side: THREE.DoubleSide,
+        fog: false,
       }),
     );
     glasses.push(m);
@@ -168,6 +170,7 @@ export function createResonatorMesh(
         toneMapped: false,
         transparent: pal.transparent,
         opacity: pal.transparent ? 0.88 : 1,
+        fog: false,
       }),
     );
     glows.push({ mat: m, k, whiteMix });
@@ -184,6 +187,7 @@ export function createResonatorMesh(
         toneMapped: false,
         transparent: true,
         opacity: pal.transparent ? 0.82 : 1,
+        fog: false,
       }),
     );
     glows.push({ mat: m, k, whiteMix });
@@ -592,6 +596,7 @@ export function createShatteredHologram(resonator: PlacedResonator, colorHex: nu
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
+    fog: false,
   });
 
   const edgeGeos: THREE.BufferGeometry[] = [];

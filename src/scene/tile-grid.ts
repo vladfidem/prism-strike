@@ -137,10 +137,12 @@ export class TileGrid {
       metalness: 0.78,
       roughness: 0.28,
       envMapIntensity: 1.15,
+      fog: false,
     });
     this.rimMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       toneMapped: false,
+      fog: false,
     });
 
     this.mesh = new THREE.InstancedMesh(tile, this.tileMat, TILE_COUNT);

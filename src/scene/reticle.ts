@@ -39,6 +39,7 @@ export class LaserReticle {
       depthWrite: false,
       toneMapped: false,
       blending: THREE.AdditiveBlending,
+      fog: false,
     });
 
     const armGeo = new THREE.BoxGeometry(0.24, 0.032, 0.048);
@@ -70,6 +71,7 @@ export class LaserReticle {
       depthWrite: false,
       toneMapped: false,
       blending: THREE.AdditiveBlending,
+      fog: false,
     });
     const beamGeo = new THREE.CylinderGeometry(0.013, 0.013, 7.2, 6, 1, true);
     beamGeo.translate(0, 3.6, 0);

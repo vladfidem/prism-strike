@@ -3,6 +3,7 @@ import { PlacementController } from './app/placement-controller';
 import { SoundEngine } from './audio/synth';
 import { chooseBotAction } from './game/ai';
 import {
+  OVERDRIVE_MAX,
   cloneFleet,
   coordKey,
   createMatchState,
@@ -188,7 +189,11 @@ export class PrismStrikeApp {
       onRevealShieldNow: () => this.finishPrivacyShield(),
       onSelectTool: (tool) => {
         this.sound.unlock();
-        this.activeTool = this.activeTool === tool && tool !== 'fire' ? 'fire' : tool;
+        const nextTool = this.activeTool === tool && tool !== 'fire' ? 'fire' : tool;
+        if (nextTool !== this.activeTool) {
+          this.sound.playRotate();
+        }
+        this.activeTool = nextTool;
         this.refreshEnemyHover();
         this.renderHud();
       },
@@ -199,6 +204,8 @@ export class PrismStrikeApp {
 
     window.addEventListener('pointerdown', this.unlockAudioOnce, { passive: true });
     window.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('pointerover', this.onUiPointerOver);
+    document.addEventListener('click', this.onUiClick);
     document.addEventListener('gesturestart', this.preventBrowserZoom, { passive: false });
     document.addEventListener('gesturechange', this.preventBrowserZoom, { passive: false });
     document.addEventListener('dblclick', this.preventBrowserZoom, { passive: false });
@@ -219,6 +226,23 @@ export class PrismStrikeApp {
     this.sound.unlock();
   };
 
+  private onUiPointerOver = (e: PointerEvent): void => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    const btn = target.closest('.btn:not(:disabled), .mode-btn:not(:disabled), .icon-btn:not(:disabled), .seg-btn:not(:disabled)');
+    if (!btn) return;
+    if (e.relatedTarget instanceof Node && btn.contains(e.relatedTarget)) return;
+    this.sound.playUiHover();
+  };
+
+  private onUiClick = (e: MouseEvent): void => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('.btn:not(:disabled), .mode-btn:not(:disabled), .icon-btn:not(:disabled), .seg-btn:not(:disabled), .toggle-row')) {
+      this.sound.playUiClick();
+    }
+  };
+
   private preventBrowserZoom = (e: Event): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     e.preventDefault();
@@ -227,6 +251,12 @@ export class PrismStrikeApp {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     this.sound.unlock();
+
+    if (e.code === 'KeyM') {
+      this.sound.toggleMute();
+      this.renderHud();
+      return;
+    }
 
     if (e.code === 'Escape' && (this.settingsOpen || this.fleetPopoverSide !== null)) {
       this.settingsOpen = false;
@@ -238,11 +268,27 @@ export class PrismStrikeApp {
     if (this.screen === 'placement' && (e.code === 'KeyR' || e.code === 'Space')) {
       e.preventDefault();
       this.placement.rotateActive(true);
-    } else if (this.screen === 'battle' && e.code === 'Escape' && this.activeTool !== 'fire') {
-      this.activeTool = 'fire';
-      this.refreshEnemyHover();
-      this.renderHud();
-    } else if (this.screen === 'placement' || this.screen === 'battle') {
+    } else if (this.screen === 'battle') {
+      if (e.code === 'Escape' && this.activeTool !== 'fire') {
+        this.activeTool = 'fire';
+        this.refreshEnemyHover();
+        this.renderHud();
+        return;
+      }
+      if ((e.code === 'Digit1' || e.code === 'Digit2') && this.canCurrentViewerAct()) {
+        const view = this.displayedView;
+        if (view?.config.overdriveEnabled && view.self.overdrive >= OVERDRIVE_MAX) {
+          const desired: TargetTool = e.code === 'Digit1' ? 'scan' : 'ricochet';
+          this.activeTool = this.activeTool === desired ? 'fire' : desired;
+          this.sound.playRotate();
+          this.refreshEnemyHover();
+          this.renderHud();
+          return;
+        }
+      }
+    }
+
+    if (this.screen === 'placement' || this.screen === 'battle') {
       if (e.key === '+' || e.key === '=') {
         this.zoomLevel = this.arena.zoomIn();
         this.renderHud();
@@ -350,6 +396,7 @@ export class PrismStrikeApp {
 
   private beginPlacement(player: PlayerIndex): void {
     this.screen = 'placement';
+    this.sound.setMusicLevel(0.65);
     this.sound.setPulseState(false, 0);
     this.arena.setFocusMode('placement');
     this.placement.reset(player);
@@ -548,7 +595,7 @@ export class PrismStrikeApp {
   private confirmDraftFleet(): void {
     if (!this.placement.isComplete()) return;
     this.sound.unlock();
-    this.sound.playPlace();
+    this.sound.playConfirm();
 
     if (this.mode === 'lan') {
       this.lan.submitFleet(cloneFleet(this.placement.draftFleet));
@@ -709,12 +756,17 @@ export class PrismStrikeApp {
   }
 
   private enterBattleView(view: ClientMatchView, immediate = false): void {
+    const wasInBattle = this.screen === 'battle';
     this.screen = 'battle';
     this.displayedView = view;
     this.activeTool = 'fire';
     this.arena.setFocusMode(this.mode === 'hotseat' && this.quickBattle ? 'quick-battle' : 'battle');
     this.syncSceneFromView(view, immediate);
+    this.sound.setMusicLevel(1.0);
     this.sound.setPulseState(true, view.tension);
+    if (!wasInBattle) {
+      this.sound.playBattleStart();
+    }
     this.renderHud();
   }
 
@@ -803,12 +855,24 @@ export class PrismStrikeApp {
       return;
     }
 
+    const prevOverdrive = this.displayedView?.self.overdrive ?? 0;
+    const prevActivePlayer = this.displayedView?.activePlayer;
+
     this.sound.setPulseState(true, resolvedView.tension);
+
+    if (
+      resolvedView.config.overdriveEnabled &&
+      prevOverdrive < OVERDRIVE_MAX &&
+      resolvedView.self.overdrive >= OVERDRIVE_MAX
+    ) {
+      this.sound.playCharged();
+    }
 
     if (this.mode === 'hotseat' && this.localMatch && result.nextPlayer !== this.localViewer) {
       this.localViewer = result.nextPlayer;
       const swapped = this.computeLocalView(this.localViewer);
       this.displayedView = swapped;
+      this.sound.playTurn();
       if (this.quickBattle) {
         this.syncSceneFromView(swapped, true, true);
         this.renderHud();
@@ -816,6 +880,10 @@ export class PrismStrikeApp {
         this.triggerPrivacyShield(this.localViewer);
       }
       return;
+    }
+
+    if (prevActivePlayer !== undefined && resolvedView.activePlayer !== prevActivePlayer) {
+      this.sound.playTurn();
     }
 
     this.displayedView = resolvedView;
@@ -922,6 +990,8 @@ export class PrismStrikeApp {
     this.arena.dispose();
     window.removeEventListener('pointerdown', this.unlockAudioOnce);
     window.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('pointerover', this.onUiPointerOver);
+    document.removeEventListener('click', this.onUiClick);
     document.removeEventListener('gesturestart', this.preventBrowserZoom);
     document.removeEventListener('gesturechange', this.preventBrowserZoom);
     document.removeEventListener('dblclick', this.preventBrowserZoom);

@@ -64,6 +64,7 @@ export class PlacementController {
 
   selectBlueprint(type: ResonatorType): void {
     this.sound.unlock();
+    this.sound.playPick();
     this.selectedType = type;
     this.refreshPreview();
     this.onChanged();
@@ -155,6 +156,7 @@ export class PlacementController {
     this.sound.unlock();
     const bp = this.nextAvailableBlueprint(type);
     if (!bp) return;
+    this.sound.playPick();
     this.selectedType = type;
     this.dragging = { id: bp.id, type: bp.type, size: bp.size, origin: null };
     this.arena.startExternalDrag();
@@ -165,6 +167,7 @@ export class PlacementController {
     if (!this.isInteractive()) return false;
     const existing = this.findDraftAt(coord);
     if (!existing) return false;
+    this.sound.playPick();
     this.dragging = {
       id: existing.id,
       type: existing.type,
@@ -294,7 +297,7 @@ export class PlacementController {
       this.arena.pulsePlacementCells(getResonatorCells(r));
     }
     this.arena.setPlacementPreview(null);
-    this.sound.playPlace();
+    this.sound.playRandomize();
     this.onChanged();
   }
 
@@ -304,6 +307,7 @@ export class PlacementController {
     this.selectedType = RESONATOR_CATALOG[0]!.type;
     this.dragging = null;
     this.arena.syncPlacementBoard([], true);
+    this.sound.playRotate();
     this.refreshPreview();
     this.onChanged();
   }

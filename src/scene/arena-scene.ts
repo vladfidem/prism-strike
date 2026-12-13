@@ -21,6 +21,7 @@ import {
   type TurnFocusSide,
 } from './camera-rig';
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
+import { PerfMonitor } from './perf-monitor';
 import { createPostFxRig, type PostFxRig } from './post-fx';
 import {
   loadQualityPreset,
@@ -57,6 +58,8 @@ export class ArenaScene {
   private readonly enemyBoard: BoardView;
   private readonly placementTray: PlacementTray;
   private readonly vfx: ArenaVfx;
+  private readonly perfMonitor: PerfMonitor;
+  private readonly scratchBufferSize = new THREE.Vector2();
 
   private qualityPreset: QualityPreset;
   private qualityProfile: ResolvedQualityProfile;
@@ -169,6 +172,10 @@ export class ArenaScene {
 
     this.vfx = new ArenaVfx(this.scene, popupContainer);
     this.vfx.setMaxShards(this.qualityProfile.maxShards);
+    this.perfMonitor = new PerfMonitor();
+    if (this.perfMonitor.enabled) {
+      this.renderer.info.autoReset = false;
+    }
     this.postFx = createPostFxRig(
       this.renderer,
       this.scene,
@@ -1047,7 +1054,8 @@ export class ArenaScene {
       return;
     }
     this.rafId = requestAnimationFrame(this.tick);
-    const realDt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    const rawDtMs = now - this.lastTime;
+    const realDt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
     this.lastTime = now;
 
     let simDt = realDt;
@@ -1073,7 +1081,24 @@ export class ArenaScene {
     this.vfx.update(simDt, realDt);
     this.postFx.update(this.simTime, realDt);
 
+    if (this.perfMonitor.enabled) {
+      this.renderer.info.reset();
+    }
     this.postFx.render();
+
+    if (this.perfMonitor.enabled && rawDtMs > 0) {
+      this.renderer.getDrawingBufferSize(this.scratchBufferSize);
+      this.perfMonitor.recordFrame(
+        now,
+        rawDtMs,
+        this.renderer.getPixelRatio(),
+        this.scratchBufferSize.x,
+        this.scratchBufferSize.y,
+        this.renderer.info.render.calls,
+        this.renderer.info.render.triangles,
+        this.qualityPreset.toUpperCase(),
+      );
+    }
   };
 
   dispose(): void {
@@ -1108,6 +1133,7 @@ export class ArenaScene {
     this.placementTray.dispose();
     this.environment.dispose();
     this.vfx.dispose();
+    this.perfMonitor.dispose();
     this.postFx.dispose();
     this.renderer.dispose();
     dom.remove();

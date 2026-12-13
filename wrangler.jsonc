@@ -1,0 +1,33 @@
+{
+  // Cloudflare Workers: serves built static assets (dist/) + authoritative online rooms on Durable Objects.
+  // Local test: pnpm cf:dev | Deploy: pnpm cf:deploy (run `npx wrangler login` once first)
+  "name": "prism-strike",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-12-13",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/ws", "/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOMS",
+        "class_name": "PrismRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["PrismRoom"]
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  }
+}

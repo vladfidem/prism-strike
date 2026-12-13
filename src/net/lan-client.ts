@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import type {
   ActionResult,
   ClientMatchView,
@@ -57,11 +58,26 @@ const RECONNECT_DELAYS_MS = [700, 1400, 2400, 3800, 5500];
 const HEARTBEAT_INTERVAL_MS = 20000;
 
 export async function fetchLanInvite(code: string): Promise<LanInviteInfo> {
-  const res = await fetch(`/api/lan-info?room=${encodeURIComponent(code)}`);
+  const res = await fetch(`/api/lan-info?room=${encodeURIComponent(code)}`, { cache: 'no-store' });
   if (!res.ok) {
     throw new Error('Failed to fetch LAN invite');
   }
-  return (await res.json()) as LanInviteInfo;
+  const info = (await res.json()) as LanInviteInfo;
+  if (!info.qrDataUrl && info.roomUrl) {
+    try {
+      info.qrDataUrl = await QRCode.toDataURL(info.roomUrl, {
+        margin: 2,
+        width: 240,
+        color: {
+          dark: '#12f2ff',
+          light: '#091122',
+        },
+      });
+    } catch {
+      // QR canvas unavailable
+    }
+  }
+  return info;
 }
 
 export class LanClient {
@@ -96,13 +112,14 @@ export class LanClient {
     }, HEARTBEAT_INTERVAL_MS);
   }
 
-  private openSocket(): Promise<WebSocket> {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      return Promise.resolve(this.ws);
-    }
-
+  /**
+   * Opens a WebSocket with URL query routing (/ws?action=create|join|resume) so both
+   * the local Node hub and Cloudflare Durable Objects route rooms identically.
+   */
+  private openSocket(query: Record<string, string>): Promise<WebSocket> {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws`;
+    const qs = new URLSearchParams(query).toString();
+    const url = `${proto}//${window.location.host}/ws?${qs}`;
 
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url);
@@ -188,20 +205,16 @@ export class LanClient {
       this.reconnectTimer = null;
       if (this.closedManually || !this.session) return;
       const { code, sessionToken } = this.session;
-      void this.openSocket()
-        .then(() => {
-          this.send({ type: 'resume', code, sessionToken });
-        })
-        .catch(() => {
-          this.scheduleReconnect();
-        });
+      void this.openSocket({ action: 'resume', code, token: sessionToken }).catch(() => {
+        this.scheduleReconnect();
+      });
     }, delay);
   }
 
-  private connectFresh(): Promise<WebSocket> {
+  private connectFresh(query: Record<string, string>): Promise<WebSocket> {
     this.disconnect();
     this.closedManually = false;
-    return this.openSocket();
+    return this.openSocket(query);
   }
 
   private send(payload: unknown): void {
@@ -211,13 +224,11 @@ export class LanClient {
   }
 
   async createRoom(overdriveEnabled: boolean): Promise<void> {
-    await this.connectFresh();
-    this.send({ type: 'create', overdriveEnabled });
+    await this.connectFresh({ action: 'create', overdrive: overdriveEnabled ? '1' : '0' });
   }
 
   async joinRoom(code: string): Promise<void> {
-    await this.connectFresh();
-    this.send({ type: 'join', code: code.trim().toUpperCase() });
+    await this.connectFresh({ action: 'join', code: code.trim().toUpperCase().slice(0, 4) });
   }
 
   submitFleet(resonators: PlacedResonator[]): void {

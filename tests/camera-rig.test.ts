@@ -127,4 +127,66 @@ describe('CameraRig turn focus, zoom, and viewport resilience', () => {
     expect(topDz).toBeLessThan(1.0);
     expect(rig.toggleViewMode()).toBe('perspective');
   });
+
+  it('supports subtle bounded panning at 1x zoom and expands bounds when zoomed in to reach board edges', () => {
+    const rig = new CameraRig(390, 844);
+    rig.setFocusMode('battle');
+    rig.setTurnFocus('neutral');
+    rig.snapToDesired();
+    const baseLookX = rig.lookCurrent.x;
+    const baseLookZ = rig.lookCurrent.z;
+
+    // Lobby does not allow panning
+    const lobbyRig = new CameraRig(390, 844);
+    lobbyRig.setFocusMode('lobby');
+    expect(lobbyRig.canPan()).toBe(false);
+    expect(lobbyRig.getPanBounds()).toEqual({ maxX: 0, maxZ: 0 });
+    expect(lobbyRig.panByScreenDelta(200, 200)).toEqual({ x: 0, z: 0 });
+
+    // Battle allows a subtle bounded pan even at 1x zoom
+    expect(rig.canPan()).toBe(true);
+    const bounds1x = rig.getPanBounds(MIN_ZOOM);
+    expect(bounds1x.maxX).toBeGreaterThan(1.0);
+    expect(bounds1x.maxZ).toBeGreaterThan(1.5);
+
+    // Zooming in expands pan bounds so off-screen edges become reachable
+    rig.setZoom(MAX_ZOOM);
+    const boundsMax = rig.getPanBounds(MAX_ZOOM);
+    expect(boundsMax.maxX).toBeGreaterThan(bounds1x.maxX + 1.5);
+    expect(boundsMax.maxZ).toBeGreaterThan(bounds1x.maxZ + 3.0);
+
+    // Dragging right moves the camera look target left (-X), clamped to bounds
+    const clamped = rig.setPan(999, -999);
+    expect(clamped.x).toBeCloseTo(boundsMax.maxX, 4);
+    expect(clamped.z).toBeCloseTo(-boundsMax.maxZ, 4);
+    rig.snapToDesired();
+    expect(rig.lookCurrent.x).toBeGreaterThan(baseLookX + boundsMax.maxX - 0.1);
+    expect(rig.lookCurrent.z).toBeLessThan(baseLookZ - boundsMax.maxZ + 0.1);
+
+    // Zooming back out automatically re-clamps pan to the tighter 1x bounds
+    rig.setZoom(MIN_ZOOM);
+    const afterZoomOut = rig.getPanOffset();
+    expect(afterZoomOut.x).toBeCloseTo(bounds1x.maxX, 4);
+    expect(afterZoomOut.z).toBeCloseTo(-bounds1x.maxZ, 4);
+
+    // Reset zoom also recenters pan back to (0, 0)
+    rig.resetZoom();
+    expect(rig.getPanOffset()).toEqual({ x: 0, z: 0 });
+  });
+
+  it('maps screen-space drag deltas naturally (drag right shifts camera look left) and resets pan on focus change', () => {
+    const rig = new CameraRig(1280, 720);
+    rig.setFocusMode('battle');
+    rig.setZoom(1.4);
+    rig.snapToDesired();
+
+    // Dragging finger/mouse right (+100px) and down (+80px) shifts camera target left (-X) and up (-Z)
+    const panned = rig.panByScreenDelta(100, 80);
+    expect(panned.x).toBeLessThan(-0.5);
+    expect(panned.z).toBeLessThan(-0.5);
+
+    // Changing screen mode resets pan offset cleanly
+    rig.setFocusMode('placement');
+    expect(rig.getPanOffset()).toEqual({ x: 0, z: 0 });
+  });
 });

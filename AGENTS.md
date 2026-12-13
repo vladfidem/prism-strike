@@ -29,6 +29,7 @@ pnpm share      # Serve production build and open public ngrok HTTPS tunnel
 ## Git, Commits & Versioning
 
 - **Branching:** Always develop features and upgrades on a dedicated branch (`feat/...`, `fix/...`, `refactor/...`), never directly on `main` unless explicitly requested.
+- **Merging, Cleanup & Tagging:** After merging a feature/fix branch into `main`, delete the merged branch (`git branch -d <branch>`) and create a Git tag matching the `package.json` version (e.g., `v1.11.2`).
 - **Conventional Commits:** Every commit must follow `type(scope): concise description` (e.g., `feat(graphics): ...`, `fix(net): ...`, `refactor(app): ...`, `docs: ...`, `test: ...`).
 - **Incremental Commits:** Commit after each coherent, verified milestone rather than bundling unrelated changes into one giant commit.
 - **Semantic Versioning (`package.json`):**

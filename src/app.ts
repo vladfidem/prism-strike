@@ -233,7 +233,12 @@ export class PrismStrikeApp {
 
     this.lan = new LanClient((ev) => this.handleLanEvent(ev));
 
-    window.addEventListener('pointerdown', this.unlockAudioOnce, { passive: true });
+    window.addEventListener('pointerdown', this.unlockAudioOnce, { passive: true, capture: true });
+    window.addEventListener('touchstart', this.unlockAudioOnce, { passive: true, capture: true });
+    window.addEventListener('touchend', this.unlockAudioOnce, { passive: true, capture: true });
+    window.addEventListener('click', this.unlockAudioOnce, { passive: true, capture: true });
+    window.addEventListener('pageshow', this.onVisibilityChange);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     window.addEventListener('pointerup', this.requestGyroPermissionOnce, { once: true, passive: true });
     window.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('pointerover', this.onUiPointerOver);
@@ -256,6 +261,10 @@ export class PrismStrikeApp {
 
   private unlockAudioOnce = (): void => {
     this.sound.unlock();
+  };
+
+  private onVisibilityChange = (): void => {
+    this.sound.onVisibilityChange(document.visibilityState === 'visible');
   };
 
   private requestGyroPermissionOnce = (): void => {
@@ -352,6 +361,18 @@ export class PrismStrikeApp {
       } else if (e.key === '0') {
         this.zoomLevel = this.arena.resetZoom();
         this.renderHud();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        this.arena.panBy(-1.4, 0);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        this.arena.panBy(1.4, 0);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        this.arena.panBy(0, -1.4);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        this.arena.panBy(0, 1.4);
       }
     }
   };
@@ -1163,7 +1184,12 @@ export class PrismStrikeApp {
     this.sound.dispose();
     this.hud.dispose();
     this.arena.dispose();
-    window.removeEventListener('pointerdown', this.unlockAudioOnce);
+    window.removeEventListener('pointerdown', this.unlockAudioOnce, { capture: true });
+    window.removeEventListener('touchstart', this.unlockAudioOnce, { capture: true });
+    window.removeEventListener('touchend', this.unlockAudioOnce, { capture: true });
+    window.removeEventListener('click', this.unlockAudioOnce, { capture: true });
+    window.removeEventListener('pageshow', this.onVisibilityChange);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('pointerup', this.requestGyroPermissionOnce);
     window.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('pointerover', this.onUiPointerOver);

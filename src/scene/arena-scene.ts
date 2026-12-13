@@ -14,7 +14,10 @@ import { BoardView, type BoardSide, type TargetTool } from './board-view';
 import {
   CameraRig,
   ZOOM_STEP,
+  loadCameraViewMode,
+  saveCameraViewMode,
   type CameraFocusMode,
+  type CameraViewMode,
   type TurnFocusSide,
 } from './camera-rig';
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
@@ -27,17 +30,19 @@ import {
   type ResolvedQualityProfile,
 } from './quality';
 import { TILE_STEP } from './resonator-meshes';
-import { createTechSurfaceMaps, type TechSurfaceMaps } from './textures';
+import { PlacementTray } from './placement-tray';
 import { ArenaVfx, type PopupTone } from './vfx';
 
-export type { CameraFocusMode, TurnFocusSide };
+export type { CameraFocusMode, CameraViewMode, TurnFocusSide };
 
 export interface ArenaCallbacks {
   onCellHover: (side: BoardSide | null, coord: GridCoord | null) => void;
-  onCellClick: (side: BoardSide, coord: GridCoord) => void;
+  onCellClick: (side: BoardSide, coord: GridCoord, pointerType: string) => void;
   onCellRightClick: (side: BoardSide, coord: GridCoord) => void;
   onPlacementDragStart: (coord: GridCoord) => boolean;
   onPlacementDragEnd: (coord: GridCoord | null) => void;
+  onTraySelect?: (type: ResonatorType) => void;
+  onTrayDragStart?: (type: ResonatorType) => void;
   onZoomChange?: (zoom: number) => void;
 }
 
@@ -48,18 +53,21 @@ export class ArenaScene {
   private readonly cameraRig: CameraRig;
   private postFx: PostFxRig;
   private readonly environment: ArenaEnvironment;
-  private readonly techMaps: TechSurfaceMaps;
   private readonly selfBoard: BoardView;
   private readonly enemyBoard: BoardView;
+  private readonly placementTray: PlacementTray;
   private readonly vfx: ArenaVfx;
 
   private qualityPreset: QualityPreset;
   private qualityProfile: ResolvedQualityProfile;
+  private focusMode: CameraFocusMode = 'lobby';
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
   private readonly scratchSelfTarget = new THREE.Vector3();
   private readonly scratchEnemyTarget = new THREE.Vector3();
+  private readonly scratchTrayTarget = new THREE.Vector3();
+  private readonly pendingTimers = new Set<number>();
 
   private width: number;
   private height: number;
@@ -80,6 +88,7 @@ export class ArenaScene {
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerDownSide: BoardSide | null = null;
   private pointerDownCoord: GridCoord | null = null;
+  private pointerDownTrayType: ResonatorType | null = null;
   private isDraggingPlacement = false;
   private externalDragging = false;
   private latestHoverSide: BoardSide | null = null;
@@ -103,7 +112,7 @@ export class ArenaScene {
     private readonly container: HTMLElement,
     popupContainer: HTMLElement,
     private readonly callbacks: ArenaCallbacks,
-    captions: { self: string; enemy: string },
+    captions: { tray?: string },
   ) {
     const initialSize = this.measureContainer();
     this.width = initialSize.w;
@@ -114,50 +123,43 @@ export class ArenaScene {
     this.qualityProfile = resolveQualityProfile(this.qualityPreset);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x060914);
-    this.scene.fog = new THREE.FogExp2(0x060914, 0.0135);
+    this.scene.background = new THREE.Color(0x05030c);
+    this.scene.fog = new THREE.FogExp2(0x05030c, 0.0145);
 
-    this.camera = new THREE.PerspectiveCamera(36, this.width / this.height, 0.5, 160);
+    this.camera = new THREE.PerspectiveCamera(36, this.width / this.height, 0.5, 180);
     this.cameraRig = new CameraRig(this.width, this.height, 36);
+    this.cameraRig.setViewMode(loadCameraViewMode());
 
+    // antialias: false because EffectComposer renders offscreen; avoids wasted backbuffer MSAA
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
       powerPreference: 'high-performance',
     });
     const initialPr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
     this.renderer.setPixelRatio(initialPr);
     this.renderer.setSize(this.width, this.height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.03;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
-    // Rich cool-indigo / cyan / magenta studio tabletop lighting paired with procedural IBL
-    this.scene.add(new THREE.AmbientLight(0x88a8ec, 0.5));
-    this.scene.add(new THREE.HemisphereLight(0x7be0ff, 0x260c30, 0.54));
+    // Clean, lightweight lighting paired with procedural neon studio IBL + pre-allocated VFX flash pool
+    this.scene.add(new THREE.HemisphereLight(0x8892ff, 0x0b0218, 0.72));
 
-    const keyLight = new THREE.DirectionalLight(0xf0f7ff, 1.25);
-    keyLight.position.set(4, 26, 16);
+    const keyLight = new THREE.DirectionalLight(0xd8e8ff, 1.22);
+    keyLight.position.set(-6, 18, 12);
     this.scene.add(keyLight);
 
-    const cyanRim = new THREE.PointLight(0x2ef2ff, 16, 34, 1.4);
-    cyanRim.position.set(-10.2, 6.8, 7.2);
-    this.scene.add(cyanRim);
-
-    const magentaRim = new THREE.PointLight(0xff2d8d, 22, 38, 1.3);
-    magentaRim.position.set(9.8, 7.2, 5.4);
-    this.scene.add(magentaRim);
-
-    // Procedural neon IBL environment, anti-aliased GLSL horizon grid, and soft bokeh field
+    // Procedural neon IBL environment, anti-aliased GLSL horizon grid, and drifting luminous dust
     this.environment = createArenaEnvironment(this.renderer, this.scene, this.qualityProfile);
 
     const maxAniso = Math.min(this.qualityProfile.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy());
-    this.techMaps = createTechSurfaceMaps(maxAniso);
 
-    // Dual floating matrices (InstancedMesh 10×10 tiles = 2 draw calls total)
-    this.selfBoard = new BoardView('self', captions.self, this.techMaps, maxAniso);
-    this.enemyBoard = new BoardView('enemy', captions.enemy, this.techMaps, maxAniso);
-    this.scene.add(this.selfBoard.group, this.enemyBoard.group);
+    // Dual floating matrices + physical 3D placement staging tray
+    this.selfBoard = new BoardView('self', maxAniso);
+    this.enemyBoard = new BoardView('enemy', maxAniso);
+    this.placementTray = new PlacementTray(captions.tray ?? 'RESONATORS', maxAniso);
+    this.scene.add(this.selfBoard.group, this.enemyBoard.group, this.placementTray.group);
     this.layoutBoards(true);
 
     this.vfx = new ArenaVfx(this.scene, popupContainer);
@@ -217,11 +219,18 @@ export class ArenaScene {
     dom.addEventListener('webglcontextlost', this.handleContextLostBound, false);
     dom.addEventListener('webglcontextrestored', this.handleContextRestoredBound, false);
 
-    // Ensure late layout settle on iOS Safari doesn't leave stale dimensions
     requestAnimationFrame(() => this.onResize());
 
     this.lastTime = performance.now();
     this.rafId = requestAnimationFrame(this.tick);
+  }
+
+  private scheduleTimer(fn: () => void, ms: number): void {
+    const id = window.setTimeout(() => {
+      this.pendingTimers.delete(id);
+      fn();
+    }, ms);
+    this.pendingTimers.add(id);
   }
 
   private measureContainer(): { w: number; h: number } {
@@ -237,18 +246,20 @@ export class ArenaScene {
 
   private layoutBoards(instant = false): void {
     this.cameraRig.getBoardTargets(this.scratchSelfTarget, this.scratchEnemyTarget);
-    if (instant) {
-      this.selfBoard.group.position.copy(this.scratchSelfTarget);
-      this.enemyBoard.group.position.copy(this.scratchEnemyTarget);
-    } else {
-      this.selfBoard.group.position.lerp(this.scratchSelfTarget, 0.14);
-      this.enemyBoard.group.position.lerp(this.scratchEnemyTarget, 0.14);
-    }
+    this.cameraRig.getTrayTarget(this.scratchTrayTarget);
+    const showSelf = this.focusMode === 'quick-battle' ? 0 : 1;
+    const showEnemy = this.focusMode === 'placement' ? 0 : 1;
+    const showTray = this.focusMode === 'placement' ? 1 : 0;
+    this.selfBoard.setLayoutTarget(this.scratchSelfTarget, showSelf, instant);
+    this.enemyBoard.setLayoutTarget(this.scratchEnemyTarget, showEnemy, instant);
+    this.placementTray.setLayoutTarget(this.scratchTrayTarget, showTray, instant);
   }
 
   setFocusMode(mode: CameraFocusMode): void {
+    this.focusMode = mode;
     const prevZoom = this.cameraRig.getTargetZoom();
     this.cameraRig.setFocusMode(mode);
+    this.layoutBoards(false);
     const nextZoom = this.cameraRig.getTargetZoom();
     if (nextZoom !== prevZoom) {
       this.callbacks.onZoomChange?.(nextZoom);
@@ -281,6 +292,22 @@ export class ArenaScene {
     return next;
   }
 
+  getCameraViewMode(): CameraViewMode {
+    return this.cameraRig.getViewMode();
+  }
+
+  setCameraViewMode(mode: CameraViewMode): CameraViewMode {
+    this.cameraRig.setViewMode(mode);
+    saveCameraViewMode(mode);
+    return mode;
+  }
+
+  toggleCameraViewMode(): CameraViewMode {
+    const next = this.cameraRig.toggleViewMode();
+    saveCameraViewMode(next);
+    return next;
+  }
+
   getQualityPreset(): QualityPreset {
     return this.qualityPreset;
   }
@@ -307,9 +334,19 @@ export class ArenaScene {
     );
   }
 
-  setCaptions(selfCaption: string, enemyCaption: string): void {
-    this.selfBoard.setCaption(selfCaption);
-    this.enemyBoard.setCaption(enemyCaption);
+  setTrayCaption(trayCaption: string): void {
+    this.placementTray.setCaption(trayCaption);
+  }
+
+  setPlacementSelectedType(type: ResonatorType | null): void {
+    this.placementTray.setSelectedType(type);
+  }
+
+  flashVictory(): void {
+    if (!this.reducedMotion) {
+      this.postFx.flashScreen(0.32);
+      this.cameraRig.addShake(0.42);
+    }
   }
 
   showLobbyShowcase(): void {
@@ -320,35 +357,38 @@ export class ArenaScene {
     };
     const leftFleet = generateRandomFleet(rng);
     const rightFleet = generateRandomFleet(rng);
-    this.selfBoard.syncResonators(leftFleet, new Set(), 'cyan', true);
-    this.selfBoard.syncShatteredHolograms([], 0x2ef2ff);
-    this.selfBoard.syncShots({ '1,4': 'miss', '6,2': 'miss', '7,7': 'miss' }, true);
+    const leftShots: Record<string, ShotMark> = { '1,4': 'miss', '6,2': 'miss', '7,7': 'miss' };
+    const rightShots: Record<string, ShotMark> = { '2,5': 'miss', '5,6': 'hit', '8,3': 'miss' };
+    this.selfBoard.syncResonators(leftFleet, new Set(), 'cyan', true, leftShots);
+    this.selfBoard.syncShatteredHolograms([], 0x12f2ff);
+    this.selfBoard.syncShots(leftShots, true);
     this.selfBoard.syncScans([]);
     this.selfBoard.setCloaked(false);
     this.selfBoard.setGhostCursor(null);
     this.selfBoard.setPlacementPreview(null);
     this.selfBoard.setActiveEmphasis(true);
 
-    this.enemyBoard.syncResonators(rightFleet, new Set(), 'magenta', true);
-    this.enemyBoard.syncShatteredHolograms([], 0xff2d8d);
-    this.enemyBoard.syncShots({ '2,5': 'miss', '5,6': 'hit', '8,3': 'miss' }, true);
+    this.enemyBoard.syncResonators(rightFleet, new Set(), 'magenta', true, rightShots);
+    this.enemyBoard.syncShatteredHolograms([], 0xff2bd6);
+    this.enemyBoard.syncShots(rightShots, true);
     this.enemyBoard.syncScans([{ row: 4, col: 5, count: 2, label: '2+' }]);
     this.enemyBoard.setCloaked(false);
     this.enemyBoard.setActiveEmphasis(true);
     this.vfx.clearPopups();
   }
 
-  syncPlacementBoard(resonators: PlacedResonator[], instant = false): void {
+  syncPlacementBoard(resonators: PlacedResonator[], instant = false, draggingId: string | null = null): void {
     this.selfBoard.syncResonators(resonators, new Set(), 'cyan', instant);
-    this.selfBoard.syncShatteredHolograms([], 0x2ef2ff);
+    this.selfBoard.syncShatteredHolograms([], 0x12f2ff);
     this.selfBoard.syncShots({}, true);
     this.selfBoard.syncScans([]);
     this.selfBoard.setCloaked(false);
     this.selfBoard.setGhostCursor(null);
     this.selfBoard.setActiveEmphasis(true);
+    this.placementTray.syncPlacedFleet(resonators, draggingId);
 
     this.enemyBoard.syncResonators([], new Set(), 'magenta', true);
-    this.enemyBoard.syncShatteredHolograms([], 0xff2d8d);
+    this.enemyBoard.syncShatteredHolograms([], 0xff2bd6);
     this.enemyBoard.syncShots({}, true);
     this.enemyBoard.syncScans([]);
     this.enemyBoard.setActiveEmphasis(false);
@@ -374,8 +414,9 @@ export class ArenaScene {
       new Set(params.selfShattered.map((r) => r.id)),
       'cyan',
       imm,
+      params.selfShots,
     );
-    this.selfBoard.syncShatteredHolograms(params.selfShattered, 0x2ef2ff);
+    this.selfBoard.syncShatteredHolograms(params.selfShattered, 0xff3355);
     this.selfBoard.syncShots(params.selfShots, imm);
     this.selfBoard.syncScans(params.selfScans);
     this.selfBoard.setCloaked(params.selfCloaked);
@@ -386,13 +427,13 @@ export class ArenaScene {
       new Set(params.enemyShattered.map((r) => r.id)),
       'magenta',
       imm,
+      params.enemyShots,
     );
-    this.enemyBoard.syncShatteredHolograms(params.enemyShattered, 0xff2d8d);
+    this.enemyBoard.syncShatteredHolograms(params.enemyShattered, 0xff2bd6);
     this.enemyBoard.syncShots(params.enemyShots, imm);
     this.enemyBoard.syncScans(params.enemyScans);
     this.enemyBoard.setActiveEmphasis(params.isSelfTurn);
 
-    // Smoothly shift camera toward the active board (enemy when attacking, self when defending)
     this.cameraRig.setTurnFocus(params.isSelfTurn ? 'enemy' : 'self');
   }
 
@@ -409,7 +450,11 @@ export class ArenaScene {
 
   pulsePlacementCells(cells: GridCoord[]): void {
     for (const c of cells) {
-      this.selfBoard.bounceCell(c.row, c.col, -3.4, 0x2ef2ff);
+      this.selfBoard.bounceCell(c.row, c.col, -3.2, 0x12f2ff);
+    }
+    const mid = cells[Math.floor(cells.length / 2)];
+    if (mid) {
+      this.selfBoard.applyWaveImpulse(mid.row, mid.col, 2.2, 2.8, 0x12f2ff);
     }
   }
 
@@ -422,8 +467,8 @@ export class ArenaScene {
     this.enemyBoard.clearHighlights();
   }
 
-  setOpponentGhostCursor(coord: GridCoord | null): void {
-    this.selfBoard.setGhostCursor(coord);
+  setOpponentGhostCursor(coord: GridCoord | null, size = 1): void {
+    this.selfBoard.setGhostCursor(coord, size);
   }
 
   startExternalDrag(): void {
@@ -442,25 +487,39 @@ export class ArenaScene {
     this.cameraRig.setTurnFocus(params.targetSide);
     const sourceBoard = params.targetSide === 'enemy' ? this.selfBoard : this.enemyBoard;
     const targetBoard = params.targetSide === 'enemy' ? this.enemyBoard : this.selfBoard;
-    const origin = params.originCell
-      ? sourceBoard.worldPointForCell(params.originCell.row, params.originCell.col, 0.72)
-      : sourceBoard.worldPointForCell(Math.floor(BOARD_SIZE / 2), params.targetSide === 'enemy' ? 8 : 1, 0.8);
-    const dest = targetBoard.worldPointForCell(params.row, params.col, 0.25);
-    this.vfx.launchParabolicBeam(origin, dest, params.color, params.onImpact, 0.34);
+    let origin: THREE.Vector3;
+    if (!sourceBoard.isInteractable()) {
+      // Quick battle mode (self board hidden): fire from lower foreground toward the target board
+      origin = targetBoard.group.localToWorld(new THREE.Vector3(0, 2.2, 8.8));
+    } else if (params.originCell) {
+      origin = sourceBoard.worldPointForCell(params.originCell.row, params.originCell.col, 0.78);
+    } else {
+      origin = sourceBoard.worldPointForCell(Math.floor(BOARD_SIZE / 2), params.targetSide === 'enemy' ? 8 : 1, 0.85);
+    }
+    const dest = targetBoard.worldPointForCell(params.row, params.col, 0.14);
+    this.vfx.launchParabolicBeam(origin, dest, params.color, params.onImpact, 0.36);
   }
 
   launchRicochet(params: {
     targetSide: BoardSide;
     from: GridCoord;
     to: GridCoord;
+    popupText?: string;
     onImpact: () => void;
   }): void {
     const board = params.targetSide === 'enemy' ? this.enemyBoard : this.selfBoard;
+    const fromWorld = board.worldPointForCell(params.from.row, params.from.col, 0.36);
+    if (params.popupText) {
+      this.vfx.spawnComicPopup(fromWorld, params.popupText, 'ricochet', this.camera, this.width, this.height, {
+        size: 0.88,
+        dy: -48,
+      });
+    }
     this.vfx.launchRicochetArc(
-      board.worldPointForCell(params.from.row, params.from.col, 0.45),
-      board.worldPointForCell(params.to.row, params.to.col, 0.28),
+      fromWorld,
+      board.worldPointForCell(params.to.row, params.to.col, 0.18),
       params.onImpact,
-      0.21,
+      0.24,
     );
   }
 
@@ -472,57 +531,83 @@ export class ArenaScene {
     shatteredResonator?: PlacedResonator | null;
     popupText: string;
     popupTone: PopupTone;
+    combo?: number;
   }): void {
     const board = params.targetSide === 'enemy' ? this.enemyBoard : this.selfBoard;
-    const world = board.worldPointForCell(params.row, params.col, 0.25);
+    const world = board.worldPointForCell(params.row, params.col, 0.08);
 
     if (params.outcome === 'miss') {
-      board.applyWaveImpulse(params.row, params.col, 2.8, 2.1, 0x4b93c9);
-      this.vfx.spawnComicPopup(world, params.popupText, 'void');
+      board.applyWaveImpulse(params.row, params.col, 2.4, 2.2, 0x3d63ff);
+      this.vfx.spawnMissSplash(world, 0x3d63ff);
+      this.vfx.spawnComicPopup(world, params.popupText, 'void', this.camera, this.width, this.height, { size: 0.88 });
       return;
     }
 
-    const accent = params.targetSide === 'enemy' ? 0xff2d8d : 0xff4978;
+    const accent = params.targetSide === 'enemy' ? 0xff3355 : 0xff2bd6;
     const isShatter = params.outcome === 'shattered';
     this.vfx.spawnHitPillar(world, accent, isShatter);
     board.applyWaveImpulse(
       params.row,
       params.col,
-      isShatter ? 9.6 : 6.4,
-      isShatter ? 4.4 : 2.9,
+      isShatter ? 10.5 : 5.8,
+      isShatter ? 5.2 : 3.2,
       isShatter ? 0xffd644 : accent,
     );
 
     if (!this.reducedMotion) {
-      this.cameraRig.addShake(isShatter ? 0.56 : 0.24);
-      this.postFx.spikeAberration(isShatter ? 0.016 : 0.0085);
+      this.cameraRig.addShake(isShatter ? 0.65 : 0.28);
+      this.postFx.spikeAberration(isShatter ? 1.0 : 0.45);
       if (isShatter) {
+        this.postFx.flashScreen(0.24);
         this.hitStopRemaining = 0.045;
       }
     }
 
     if (isShatter && params.shatteredResonator) {
-      const cells = getResonatorCells(params.shatteredResonator);
-      const centers = cells.map((c) => board.worldPointForCell(c.row, c.col, 0.35));
-      const shardColor = params.targetSide === 'enemy' ? 0xff4da6 : 0x2ef2ff;
-      this.vfx.spawnShatterShards(centers, shardColor);
+      const shattered = params.shatteredResonator;
+      const shardColor = params.targetSide === 'enemy' ? 0xff2bd6 : 0x12f2ff;
+      // Briefly materialize the real 3D resonator, flash white, then burst shards from its exact bounding box!
+      const tempMod = board.materializeTempResonator(shattered, params.targetSide === 'enemy' ? 'magenta' : 'cyan');
+      tempMod.triggerFlash(3.5);
+      tempMod.update(this.simTime, 0);
+
+      const cells = getResonatorCells(shattered);
+      const midCell = cells[Math.floor((cells.length - 1) / 2)]!;
+      const midWorld = board.worldPointForCell(midCell.row, midCell.col, 0.16);
+
+      this.scheduleTimer(() => {
+        this.vfx.spawnShatterFromObject(tempMod.group, shardColor);
+        tempMod.group.removeFromParent();
+        tempMod.dispose();
+        board.applyWaveImpulse(midCell.row, midCell.col, 11.0, 5.8, shardColor);
+      }, 105);
+
+      this.vfx.spawnComicPopup(midWorld, params.popupText, params.popupTone, this.camera, this.width, this.height, {
+        size: 1.12,
+      });
+      return;
     }
 
-    this.vfx.spawnComicPopup(world, params.popupText, params.popupTone);
+    const comboScale = params.combo && params.combo > 1 ? Math.min(1.34, 1 + (params.combo - 1) * 0.08) : 1;
+    this.vfx.spawnComicPopup(world, params.popupText, params.popupTone, this.camera, this.width, this.height, {
+      size: comboScale,
+    });
   }
 
   playScanFx(targetSide: BoardSide, scan: EchoScanEntry, popupText?: string): void {
     const board = targetSide === 'enemy' ? this.enemyBoard : this.selfBoard;
-    const world = board.worldPointForCell(scan.row, scan.col, 0.25);
+    const world = board.worldPointForCell(scan.row, scan.col, 0.08);
     world.x += TILE_STEP / 2;
     world.z += TILE_STEP / 2;
-    this.vfx.spawnScanWave(world);
+    this.vfx.spawnScanWave(world, 0x7dfff0);
     for (let dr = 0; dr < 2; dr += 1) {
       for (let dc = 0; dc < 2; dc += 1) {
-        board.bounceCell(scan.row + dr, scan.col + dc, 3.8, scan.count > 0 ? 0xffd644 : 0x2ef2ff);
+        board.bounceCell(scan.row + dr, scan.col + dc, 3.6, scan.count > 0 ? 0xffd644 : 0x7dfff0);
       }
     }
-    this.vfx.spawnComicPopup(world, popupText ?? `SCAN ${scan.label}`, 'scan');
+    this.vfx.spawnComicPopup(world, popupText ?? `SCAN ${scan.label}`, 'scan', this.camera, this.width, this.height, {
+      size: 0.94,
+    });
   }
 
   private raycastBoards(clientX: number, clientY: number): { side: BoardSide; coord: GridCoord } | null {
@@ -532,7 +617,12 @@ export class ArenaScene {
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const hits = this.raycaster.intersectObjects([this.selfBoard.hitPlane, this.enemyBoard.hitPlane], false);
+    const targets: THREE.Object3D[] = [];
+    if (this.selfBoard.isInteractable()) targets.push(this.selfBoard.hitPlane);
+    if (this.enemyBoard.isInteractable()) targets.push(this.enemyBoard.hitPlane);
+    if (targets.length === 0) return null;
+
+    const hits = this.raycaster.intersectObjects(targets, false);
     const first = hits[0];
     if (!first) return null;
     const side = first.object.userData.side as BoardSide;
@@ -552,6 +642,16 @@ export class ArenaScene {
     return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
+  private raycastTray(clientX: number, clientY: number): { id: string; type: ResonatorType } | null {
+    if (!this.placementTray.isInteractable()) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    return this.placementTray.raycastSlot(this.raycaster);
+  }
+
   private cancelSinglePointerAction(): void {
     if (this.isDraggingPlacement || this.externalDragging) {
       this.isDraggingPlacement = false;
@@ -561,6 +661,7 @@ export class ArenaScene {
     this.pointerDownPos = null;
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
+    this.pointerDownTrayType = null;
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -596,18 +697,28 @@ export class ArenaScene {
     }
 
     const hit = this.raycastBoards(e.clientX, e.clientY);
+    const trayHit = !this.isDraggingPlacement ? this.raycastTray(e.clientX, e.clientY) : null;
+    this.placementTray.setHoveredSlot(trayHit?.id ?? null);
+    this.renderer.domElement.style.cursor = this.isDraggingPlacement
+      ? 'grabbing'
+      : trayHit
+        ? 'grab'
+        : 'crosshair';
+
     this.latestHoverSide = hit?.side ?? null;
     this.latestHoverCoord = hit?.coord ?? null;
 
-    if (
-      this.pointerDownPos &&
-      this.pointerDownSide === 'self' &&
-      this.pointerDownCoord &&
-      !this.isDraggingPlacement
-    ) {
+    if (this.pointerDownPos && !this.isDraggingPlacement) {
       const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
       if (moved >= 7) {
-        this.isDraggingPlacement = this.callbacks.onPlacementDragStart(this.pointerDownCoord);
+        if (this.pointerDownTrayType) {
+          const tType = this.pointerDownTrayType;
+          this.pointerDownTrayType = null;
+          this.isDraggingPlacement = true;
+          this.callbacks.onTrayDragStart?.(tType);
+        } else if (this.pointerDownSide === 'self' && this.pointerDownCoord) {
+          this.isDraggingPlacement = this.callbacks.onPlacementDragStart(this.pointerDownCoord);
+        }
       }
     }
 
@@ -631,11 +742,21 @@ export class ArenaScene {
     }
 
     if (e.button !== 0) return;
+    const trayHit = this.raycastTray(e.clientX, e.clientY);
+    if (trayHit) {
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.pointerDownTrayType = trayHit.type;
+      this.pointerDownSide = null;
+      this.pointerDownCoord = null;
+      return;
+    }
+
     const hit = this.raycastBoards(e.clientX, e.clientY);
     if (!hit) return;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
     this.pointerDownSide = hit.side;
     this.pointerDownCoord = hit.coord;
+    this.pointerDownTrayType = null;
     this.latestHoverSide = hit.side;
     this.latestHoverCoord = hit.coord;
   }
@@ -662,14 +783,24 @@ export class ArenaScene {
       this.pointerDownPos = null;
       this.pointerDownSide = null;
       this.pointerDownCoord = null;
+      this.pointerDownTrayType = null;
+      this.renderer.domElement.style.cursor = 'crosshair';
       this.callbacks.onPlacementDragEnd(dropCoord);
+      return;
+    }
+
+    if (e.button === 0 && this.pointerDownTrayType) {
+      const clickedType = this.pointerDownTrayType;
+      this.pointerDownTrayType = null;
+      this.pointerDownPos = null;
+      this.callbacks.onTraySelect?.(clickedType);
       return;
     }
 
     if (e.button === 0 && this.pointerDownPos && this.pointerDownSide && this.pointerDownCoord) {
       const hit = this.raycastBoards(e.clientX, e.clientY);
       if (hit && hit.side === this.pointerDownSide) {
-        this.callbacks.onCellClick(hit.side, hit.coord);
+        this.callbacks.onCellClick(hit.side, hit.coord, e.pointerType || 'mouse');
       }
     }
 
@@ -680,6 +811,7 @@ export class ArenaScene {
     this.pointerDownPos = null;
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
+    this.pointerDownTrayType = null;
   }
 
   private onPointerCancel(e: PointerEvent): void {
@@ -719,8 +851,8 @@ export class ArenaScene {
 
   private onDeviceOrientation(e: DeviceOrientationEvent): void {
     if (e.gamma === null || e.beta === null) return;
-    const gx = THREE.MathUtils.clamp(e.gamma / 28, -1, 1);
-    const by = THREE.MathUtils.clamp((e.beta - 42) / 28, -1, 1);
+    const gx = THREE.MathUtils.clamp(e.gamma / 26, -1, 1);
+    const by = THREE.MathUtils.clamp((e.beta - 42) / 26, -1, 1);
     this.cameraRig.setParallaxTarget(gx, by);
   }
 
@@ -748,8 +880,8 @@ export class ArenaScene {
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height);
     this.postFx.resize(this.width, this.height, pr);
+    this.layoutBoards(false);
 
-    // Prevent iOS Safari virtual keyboard from leaving the page scrolled off the fixed stage
     if (window.scrollY !== 0 || window.scrollX !== 0) {
       window.scrollTo(0, 0);
     }
@@ -804,29 +936,31 @@ export class ArenaScene {
       return;
     }
     this.rafId = requestAnimationFrame(this.tick);
-    const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    const realDt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
+    let simDt = realDt;
     if (this.hitStopRemaining > 0) {
-      this.hitStopRemaining -= rawDt;
-      this.postFx.render();
-      return;
+      this.hitStopRemaining -= realDt;
+      simDt = 0;
     }
 
-    this.simTime += rawDt;
+    this.simTime += simDt;
     this.layoutBoards(false);
-    this.cameraRig.update(this.camera, this.simTime, rawDt, this.reducedMotion);
+    this.cameraRig.update(this.camera, this.simTime, realDt, this.reducedMotion);
 
     this.environment.update(
       this.simTime,
+      simDt,
       this.selfBoard.group.position,
       this.enemyBoard.group.position,
       this.reducedMotion,
     );
-    this.selfBoard.update(this.simTime, rawDt, this.reducedMotion);
-    this.enemyBoard.update(this.simTime, rawDt, this.reducedMotion);
-    this.vfx.update(rawDt, this.camera, this.width, this.height);
-    this.postFx.update(this.simTime, rawDt);
+    this.selfBoard.update(this.simTime, simDt, realDt, this.reducedMotion);
+    this.enemyBoard.update(this.simTime, simDt, realDt, this.reducedMotion);
+    this.placementTray.update(this.simTime, simDt, realDt, this.reducedMotion);
+    this.vfx.update(simDt, realDt);
+    this.postFx.update(this.simTime, realDt);
 
     this.postFx.render();
   };
@@ -836,6 +970,10 @@ export class ArenaScene {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
+    for (const id of this.pendingTimers) {
+      window.clearTimeout(id);
+    }
+    this.pendingTimers.clear();
     this.resizeObserver?.disconnect();
     window.removeEventListener('resize', this.handleResizeBound);
     window.removeEventListener('orientationchange', this.handleResizeBound);
@@ -856,7 +994,7 @@ export class ArenaScene {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestoredBound);
     this.selfBoard.dispose();
     this.enemyBoard.dispose();
-    this.techMaps.dispose();
+    this.placementTray.dispose();
     this.environment.dispose();
     this.vfx.dispose();
     this.postFx.dispose();

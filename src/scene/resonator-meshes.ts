@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { Orientation, PlacedResonator, ResonatorType } from '../game/engine.mjs';
-import { createContactGlowTexture } from './textures';
 
 export const TILE_STEP = 1.04;
 
@@ -15,9 +14,13 @@ export interface AnimatedResonatorHandle {
   targetYaw: number;
   currentYaw: number;
   targetPosition: THREE.Vector3;
+  baseY: number;
   flash: number;
   shake: number;
+  damage: number;
   setMode: (mode: ResonatorVisualMode) => void;
+  setDamage: (fraction: number) => void;
+  triggerFlash: (intensity?: number) => void;
   triggerRotateFlash: () => void;
   triggerRejectShake: () => void;
   triggerPlaceBounce: () => void;
@@ -25,51 +28,58 @@ export interface AnimatedResonatorHandle {
   dispose: () => void;
 }
 
+interface GlowEntry {
+  mat: THREE.MeshBasicMaterial | THREE.LineBasicMaterial;
+  k: number;
+  whiteMix: number;
+}
+
 const PALETTES: Record<
   ResonatorVisualMode,
-  { hull: number; trim: number; core: number; emissiveIntensity: number; opacity: number; transparent: boolean }
+  { accent: number; housing: number; glassOpacity: number; transparent: boolean; hullOpacity: number }
 > = {
   cyan: {
-    hull: 0x0e1d38,
-    trim: 0x24e8ff,
-    core: 0x7df5ff,
-    emissiveIntensity: 0.78,
-    opacity: 1,
+    accent: 0x12f2ff,
+    housing: 0x222a4d,
+    glassOpacity: 0.28,
     transparent: false,
+    hullOpacity: 1,
   },
   magenta: {
-    hull: 0x2a102f,
-    trim: 0xff2d8d,
-    core: 0xff85c4,
-    emissiveIntensity: 0.82,
-    opacity: 1,
+    accent: 0xff2bd6,
+    housing: 0x321c44,
+    glassOpacity: 0.28,
     transparent: false,
+    hullOpacity: 1,
   },
   valid: {
-    hull: 0x13384a,
-    trim: 0x3ef8ff,
-    core: 0xb8fcff,
-    emissiveIntensity: 0.95,
-    opacity: 0.64,
+    accent: 0x7dfff0,
+    housing: 0x174555,
+    glassOpacity: 0.34,
     transparent: true,
+    hullOpacity: 0.62,
   },
   invalid: {
-    hull: 0x3d1022,
-    trim: 0xff3b5c,
-    core: 0xff8fa0,
-    emissiveIntensity: 1.05,
-    opacity: 0.7,
+    accent: 0xff2a3a,
+    housing: 0x4b1224,
+    glassOpacity: 0.36,
     transparent: true,
+    hullOpacity: 0.66,
   },
 };
 
-let sharedContactGlowTex: THREE.CanvasTexture | null = null;
-function getContactGlowTexture(): THREE.CanvasTexture {
-  if (!sharedContactGlowTex) {
-    sharedContactGlowTex = createContactGlowTexture();
-  }
-  return sharedContactGlowTex;
-}
+// Per-mode luminance compensation so cyan stays razor-crisp without blooming into white haze,
+// while deeper-luminance magenta reaches the same subtle neon halo threshold.
+const MODE_GLOW_SCALE: Record<ResonatorVisualMode, number> = {
+  cyan: 0.52,
+  magenta: 0.96,
+  valid: 0.56,
+  invalid: 0.78,
+};
+const PURE_WHITE = new THREE.Color(0xffffff);
+const WHITE_HDR = new THREE.Color(5, 5, 5);
+const SCRATCH_COLOR = new THREE.Color();
+const SCRATCH_BASE = new THREE.Color();
 
 export function orientationToYaw(orientation: Orientation): number {
   return orientation === 'v' ? -Math.PI / 2 : 0;
@@ -80,105 +90,15 @@ export function resonatorCenterLocal(row: number, col: number, size: number, ori
   const spanOffset = ((size - 1) * TILE_STEP) / 2;
   const x = col * TILE_STEP - halfGrid + (orientation === 'h' ? spanOffset : 0);
   const z = row * TILE_STEP - halfGrid + (orientation === 'v' ? spanOffset : 0);
-  return new THREE.Vector3(x, 0.17, z);
-}
-
-function createChamferDeck(length: number, width: number, height: number): THREE.ExtrudeGeometry {
-  const hl = length / 2;
-  const hw = width / 2;
-  const c = Math.min(0.15, hw * 0.42);
-  const shape = new THREE.Shape();
-  shape.moveTo(-hl + c, -hw);
-  shape.lineTo(hl - c, -hw);
-  shape.lineTo(hl, -hw + c);
-  shape.lineTo(hl, hw - c);
-  shape.lineTo(hl - c, hw);
-  shape.lineTo(-hl + c, hw);
-  shape.lineTo(-hl, hw - c);
-  shape.lineTo(-hl, -hw + c);
-  shape.closePath();
-
-  const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: height,
-    bevelEnabled: true,
-    bevelThickness: 0.042,
-    bevelSize: 0.036,
-    bevelSegments: 3,
-  });
-  geom.rotateX(-Math.PI / 2);
-  geom.computeVertexNormals();
-  return geom;
+  return new THREE.Vector3(x, 0, z);
 }
 
 /**
- * Builds a volumetric crossed-quad 3D energy ribbon along `segments + 1` spine points.
- * Replaces thin aliased 1px WebGL lines with smooth anti-aliased 3D plasma ribbons.
+ * Procedural 3D energy resonator models built along +X, base flush at y = 0.
+ * Combines lightweight dark anodized housings (MeshStandardMaterial), translucent
+ * tinted glass shells, and unlit HDR neon elements (toneMapped: false) for crisp
+ * selective bloom with minimal GPU cost.
  */
-function createArcRibbonGeometry(segments: number): {
-  geo: THREE.BufferGeometry;
-  updateFromSpine: (spine: Float32Array, radius: number) => void;
-} {
-  const count = segments + 1;
-  // Two perpendicular ribbon sheets (vertical + horizontal cross-section) = 4 vertices per spine sample
-  const positions = new Float32Array(count * 4 * 3);
-  const indices: number[] = [];
-
-  for (let i = 0; i < segments; i += 1) {
-    // Sheet A (offset along Y): vertices 4*i + 0, 4*i + 1
-    const a0 = i * 4;
-    const a1 = a0 + 1;
-    const a2 = (i + 1) * 4;
-    const a3 = a2 + 1;
-    indices.push(a0, a1, a2, a1, a3, a2);
-
-    // Sheet B (offset along Z): vertices 4*i + 2, 4*i + 3
-    const b0 = i * 4 + 2;
-    const b1 = b0 + 1;
-    const b2 = (i + 1) * 4 + 2;
-    const b3 = b2 + 1;
-    indices.push(b0, b1, b2, b1, b3, b2);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  const posAttr = new THREE.BufferAttribute(positions, 3);
-  posAttr.setUsage(THREE.DynamicDrawUsage);
-  geo.setAttribute('position', posAttr);
-  geo.setIndex(indices);
-
-  const updateFromSpine = (spine: Float32Array, radius: number) => {
-    for (let i = 0; i < count; i += 1) {
-      const u = i / segments;
-      const taper = 0.35 + Math.sin(u * Math.PI) * 0.65;
-      const r = radius * taper;
-      const sx = spine[i * 3]!;
-      const sy = spine[i * 3 + 1]!;
-      const sz = spine[i * 3 + 2]!;
-
-      const base = i * 12;
-      // Vertical ribbon pair
-      positions[base] = sx;
-      positions[base + 1] = sy - r;
-      positions[base + 2] = sz;
-
-      positions[base + 3] = sx;
-      positions[base + 4] = sy + r;
-      positions[base + 5] = sz;
-
-      // Horizontal ribbon pair
-      positions[base + 6] = sx;
-      positions[base + 7] = sy;
-      positions[base + 8] = sz - r;
-
-      positions[base + 9] = sx;
-      positions[base + 10] = sy;
-      positions[base + 11] = sz + r;
-    }
-    posAttr.needsUpdate = true;
-  };
-
-  return { geo, updateFromSpine };
-}
-
 export function createResonatorMesh(
   id: string,
   type: ResonatorType,
@@ -190,8 +110,12 @@ export function createResonatorMesh(
   group.add(pivot);
 
   const pal = PALETTES[initialMode];
+  const accentColor = new THREE.Color(pal.accent);
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const glows: GlowEntry[] = [];
+  const housings: THREE.MeshStandardMaterial[] = [];
+  const glasses: THREE.MeshStandardMaterial[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -202,298 +126,350 @@ export function createResonatorMesh(
     return m;
   };
 
-  const hullMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: pal.hull,
-      metalness: 0.84,
-      roughness: 0.22,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.16,
-      envMapIntensity: 1.4,
-      emissive: pal.trim,
-      emissiveIntensity: pal.transparent ? 0.26 : 0.05,
-      transparent: pal.transparent,
-      opacity: pal.opacity,
-    }),
-  );
-
-  const trimMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: pal.trim,
-      metalness: 0.28,
-      roughness: 0.14,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.1,
-      envMapIntensity: 1.5,
-      emissive: pal.trim,
-      emissiveIntensity: pal.emissiveIntensity,
-      transparent: pal.transparent,
-      opacity: pal.transparent ? Math.min(0.92, pal.opacity + 0.25) : 1,
-    }),
-  );
-
-  const coreMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      metalness: 0.05,
-      roughness: 0.05,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      emissive: pal.core,
-      emissiveIntensity: pal.emissiveIntensity * 1.12,
-      transparent: pal.transparent,
-      opacity: pal.transparent ? 0.92 : 1,
-    }),
-  );
-
-  const length = size * TILE_STEP - 0.18;
-  const animators: Array<(t: number, dt: number) => void> = [];
-
-  // Grounding neon contact aura underneath the resonator chassis
-  const glowMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: pal.trim,
-      map: getContactGlowTexture(),
-      transparent: true,
-      opacity: pal.transparent ? 0.16 : 0.22,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
-  const contactGlow = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(length + 0.42, type === 'titan' ? 1.24 : 1.1)),
-    glowMat,
-  );
-  contactGlow.rotation.x = -Math.PI / 2;
-  contactGlow.position.y = 0.015;
-  pivot.add(contactGlow);
-
-  if (type === 'titan') {
-    const deck = new THREE.Mesh(trackGeo(createChamferDeck(length, 0.78, 0.17)), hullMat);
-    pivot.add(deck);
-
-    for (const side of [-1, 1]) {
-      const strip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(length * 0.82, 0.06, 0.06)), trimMat);
-      strip.position.set(0, 0.17, side * 0.37);
-      pivot.add(strip);
-    }
-
-    for (const end of [-1, 1]) {
-      const pylon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.42, 0.66)), hullMat);
-      pylon.position.set(end * (length / 2 - 0.34), 0.34, 0);
-      pivot.add(pylon);
-
-      const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.08, 0.5)), trimMat);
-      cap.position.set(end * (length / 2 - 0.34), 0.56, 0);
-      pivot.add(cap);
-    }
-
-    const rod = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.115, 0.115, length - 0.95, 24)),
-      coreMat,
-    );
-    rod.rotation.z = Math.PI / 2;
-    rod.position.y = 0.44;
-    pivot.add(rod);
-
-    const auraMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: pal.trim,
-        transparent: true,
-        opacity: 0.24,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+  const makeHousing = (): THREE.MeshStandardMaterial => {
+    const m = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: pal.housing,
+        metalness: 0.85,
+        roughness: 0.25,
+        emissive: 0x000000,
+        transparent: pal.transparent,
+        opacity: pal.hullOpacity,
+        fog: false,
       }),
     );
-    const aura = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.19, 0.19, length - 1.05, 24)), auraMat);
-    aura.rotation.z = Math.PI / 2;
-    aura.position.y = 0.44;
-    pivot.add(aura);
+    housings.push(m);
+    return m;
+  };
 
-    const ringOffsets = [-0.88, 0, 0.88];
-    const rings = ringOffsets.map((rx, idx) => {
-      const radius = idx === 1 ? 0.43 : 0.33;
-      const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(radius, 0.036, 14, 38)), trimMat);
-      ring.position.set(rx, 0.44, 0);
-      ring.rotation.y = Math.PI / 2;
-      pivot.add(ring);
-      return ring;
-    });
+  const makeGlass = (): THREE.MeshStandardMaterial => {
+    const m = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: accentColor.clone().multiplyScalar(0.42),
+        emissive: accentColor.clone().multiplyScalar(0.14),
+        metalness: 0.2,
+        roughness: 0.06,
+        transparent: true,
+        opacity: pal.glassOpacity,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      }),
+    );
+    glasses.push(m);
+    return m;
+  };
 
-    animators.push((t) => {
-      const pulse = 1 + Math.sin(t * 5.2) * 0.13;
-      rod.scale.set(pulse, 1, pulse);
-      aura.scale.set(1 + Math.sin(t * 5.2 + 0.6) * 0.24, 1, 1 + Math.sin(t * 5.2 + 0.6) * 0.24);
-      rings[0]!.rotation.x = t * 1.9;
-      rings[0]!.rotation.y = Math.PI / 2 + Math.sin(t * 1.1) * 0.35;
-      rings[1]!.rotation.x = -t * 2.4;
-      rings[1]!.rotation.z = t * 1.25;
-      rings[2]!.rotation.x = t * 1.9 + 1.4;
-      rings[2]!.rotation.y = Math.PI / 2 - Math.sin(t * 1.1) * 0.35;
-      auraMat.color.copy(trimMat.color);
-    });
-  } else if (type === 'prism') {
-    const deck = new THREE.Mesh(trackGeo(createChamferDeck(length, 0.7, 0.14)), hullMat);
-    pivot.add(deck);
+  const makeGlow = (k = 2.4, whiteMix = 0): THREE.MeshBasicMaterial => {
+    const scaledK = k * MODE_GLOW_SCALE[initialMode];
+    const base = accentColor.clone();
+    if (whiteMix > 0) base.lerp(new THREE.Color(0xffffff), whiteMix);
+    const m = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: base.multiplyScalar(scaledK),
+        toneMapped: false,
+        transparent: pal.transparent,
+        opacity: pal.transparent ? 0.88 : 1,
+        fog: false,
+      }),
+    );
+    glows.push({ mat: m, k, whiteMix });
+    return m;
+  };
 
+  const makeLineGlow = (k = 2.4, whiteMix = 0): THREE.LineBasicMaterial => {
+    const scaledK = k * MODE_GLOW_SCALE[initialMode];
+    const base = accentColor.clone();
+    if (whiteMix > 0) base.lerp(new THREE.Color(0xffffff), whiteMix);
+    const m = trackMat(
+      new THREE.LineBasicMaterial({
+        color: base.multiplyScalar(scaledK),
+        toneMapped: false,
+        transparent: true,
+        opacity: pal.transparent ? 0.82 : 1,
+        fog: false,
+      }),
+    );
+    glows.push({ mat: m, k, whiteMix });
+    return m;
+  };
+
+  const addMesh = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x = 0,
+    y = 0,
+    z = 0,
+    noHolo = false,
+  ): THREE.Mesh => {
+    const mesh = new THREE.Mesh(trackGeo(geo), mat);
+    mesh.position.set(x, y, z);
+    if (noHolo) mesh.userData.noHolo = true;
+    pivot.add(mesh);
+    return mesh;
+  };
+
+  const length = size * TILE_STEP - 0.2;
+  const width = 0.64;
+  const seed = Math.random() * 100;
+  const animators: Array<(t: number, dt: number) => void> = [];
+
+  const addBasePlate = (housing: THREE.MeshStandardMaterial) => {
+    addMesh(new THREE.BoxGeometry(length, 0.1, width), housing, 0, 0.055, 0);
+    const railMat = makeGlow(2.1);
     for (const side of [-1, 1]) {
-      const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(length - 0.36, 0.14, 0.1)), hullMat);
-      rail.position.set(0, 0.24, side * 0.28);
-      pivot.add(rail);
-      const glow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(length - 0.56, 0.04, 0.04)), trimMat);
-      glow.position.set(0, 0.32, side * 0.28);
-      pivot.add(glow);
+      addMesh(new THREE.BoxGeometry(length - 0.06, 0.026, 0.026), railMat, 0, 0.115, side * (width / 2), true);
+    }
+  };
+
+  if (type === 'titan') {
+    const housing = makeHousing();
+    const glass = makeGlass();
+    addBasePlate(housing);
+
+    const shellLen = length - 0.44;
+    const shell = addMesh(new THREE.CylinderGeometry(0.28, 0.28, shellLen, 22, 1, true), glass, 0, 0.47, 0);
+    shell.rotation.z = Math.PI / 2;
+
+    const collarGlow = makeGlow(2.6);
+    for (const s of [-1, 1]) {
+      const cap = addMesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.16, 22),
+        housing,
+        (s * (shellLen + 0.16)) / 2,
+        0.47,
+        0,
+      );
+      cap.rotation.z = Math.PI / 2;
+
+      const collar = addMesh(
+        new THREE.TorusGeometry(0.31, 0.022, 8, 30),
+        collarGlow,
+        s * (shellLen / 2 + 0.17),
+        0.47,
+        0,
+        true,
+      );
+      collar.rotation.y = Math.PI / 2;
+
+      addMesh(new THREE.BoxGeometry(0.16, 0.32, 0.24), housing, s * (shellLen / 2 + 0.08), 0.25, 0);
     }
 
-    for (const end of [-1, 1]) {
-      const housing = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.27, 0.38, 12)), hullMat);
-      housing.position.set(end * (length / 2 - 0.26), 0.34, 0);
-      pivot.add(housing);
+    const rodMat = makeGlow(2.8, 0.42);
+    const rod = addMesh(new THREE.CylinderGeometry(0.08, 0.08, shellLen, 14), rodMat, 0, 0.47, 0, true);
+    rod.rotation.z = Math.PI / 2;
 
-      const lens = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.16, 0.032, 12, 28)), trimMat);
-      lens.rotation.y = Math.PI / 2;
-      lens.position.set(end * (length / 2 - 0.44), 0.42, 0);
+    const ringMat = makeGlow(2.45);
+    const ringGeo = trackGeo(new THREE.TorusGeometry(0.42, 0.024, 8, 42));
+    const rings: THREE.Group[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const g = new THREE.Group();
+      g.position.set((i - 1) * (shellLen / 3), 0.47, 0);
+      const torus = new THREE.Mesh(ringGeo, ringMat);
+      torus.rotation.y = Math.PI / 2;
+      torus.rotation.x = 0.48;
+      g.add(torus);
+      pivot.add(g);
+      rings.push(g);
+    }
+
+    animators.push((t) => {
+      for (let i = 0; i < rings.length; i += 1) {
+        rings[i]!.rotation.x = t * (1.6 + i * 0.48) * (i % 2 === 1 ? -1 : 1);
+      }
+      const pulse = 0.88 + 0.22 * Math.sin(t * 4.4 + seed);
+      rod.scale.set(pulse, 1, pulse);
+    });
+  } else if (type === 'prism') {
+    const housing = makeHousing();
+    const glass = makeGlass();
+    addBasePlate(housing);
+
+    const bodyLen = length - 0.42;
+    const prism = addMesh(new THREE.CylinderGeometry(0.35, 0.35, bodyLen, 3, 1, false), glass, 0, 0.43, 0);
+    prism.rotation.z = Math.PI / 2;
+    prism.rotation.x = Math.PI / 6;
+
+    const prismEdges = new THREE.LineSegments(trackGeo(new THREE.EdgesGeometry(prism.geometry, 25)), makeLineGlow(2.7));
+    prismEdges.position.copy(prism.position);
+    prismEdges.rotation.copy(prism.rotation);
+    prismEdges.userData.noHolo = true;
+    pivot.add(prismEdges);
+
+    const emitterGlow = makeGlow(3.8, 0.35);
+    const emitterGeo = trackGeo(new THREE.SphereGeometry(0.062, 12, 8));
+    for (const s of [-1, 1]) {
+      addMesh(new THREE.BoxGeometry(0.18, 0.5, 0.44), housing, s * (bodyLen / 2 + 0.09), 0.36, 0);
+      const lens = new THREE.Mesh(emitterGeo, emitterGlow);
+      lens.position.set(s * (bodyLen / 2 - 0.02), 0.43, 0);
+      lens.userData.noHolo = true;
       pivot.add(lens);
     }
 
-    const beam = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.058, 0.058, length - 0.72, 18)), coreMat);
+    const beamMat = makeGlow(3.1, 0.35);
+    const beam = addMesh(new THREE.CylinderGeometry(0.032, 0.032, bodyLen, 8), beamMat, 0, 0.43, 0, true);
     beam.rotation.z = Math.PI / 2;
-    beam.position.y = 0.42;
-    pivot.add(beam);
 
-    const prismCrystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.28, 0)), trimMat);
-    prismCrystal.position.set(0, 0.44, 0);
-    prismCrystal.scale.set(1.25, 0.95, 0.95);
-    pivot.add(prismCrystal);
+    const pulseMat = makeGlow(3.8, 0.55);
+    const pulseGeo = trackGeo(new THREE.SphereGeometry(0.055, 10, 8));
+    const pulses: THREE.Mesh[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const p = new THREE.Mesh(pulseGeo, pulseMat);
+      p.position.set(0, 0.43, 0);
+      p.userData.noHolo = true;
+      pivot.add(p);
+      pulses.push(p);
+    }
 
     animators.push((t) => {
-      prismCrystal.rotation.x = t * 2.1;
-      prismCrystal.rotation.y = t * 1.4;
-      const flicker = 0.85 + Math.sin(t * 14) * 0.18 + Math.cos(t * 23) * 0.08;
+      const flicker = 0.85 + Math.sin(t * 23 + seed) * 0.16 + Math.cos(t * 37) * 0.1;
       beam.scale.set(flicker, 1, flicker);
+      for (let i = 0; i < pulses.length; i += 1) {
+        const u = (t * 0.92 + i / 3 + seed) % 1;
+        pulses[i]!.position.x = (u - 0.5) * bodyLen;
+        pulses[i]!.scale.setScalar(0.7 + Math.sin(u * Math.PI) * 0.75);
+      }
     });
   } else if (type === 'pulse') {
-    const deck = new THREE.Mesh(trackGeo(createChamferDeck(length, 0.68, 0.14)), hullMat);
-    pivot.add(deck);
+    const housing = makeHousing();
+    addBasePlate(housing);
+    addMesh(new THREE.BoxGeometry(length - 0.62, 0.16, 0.38), housing, 0, 0.18, 0);
 
-    const poleX = length / 2 - 0.36;
-    for (const end of [-1, 1]) {
-      const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.26, 0.42, 16)), hullMat);
-      base.position.set(end * poleX, 0.34, 0);
-      pivot.add(base);
+    const poleX = length / 2 - 0.25;
+    const coilMat = makeGlow(2.3);
+    const orbMat = makeGlow(3.6, 0.3);
+    const towerGeo = trackGeo(new THREE.CylinderGeometry(0.085, 0.135, 0.58, 14));
+    const orbGeo = trackGeo(new THREE.SphereGeometry(0.112, 14, 12));
 
-      for (const ry of [0.28, 0.44]) {
-        const coil = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.24, 0.028, 12, 28)), trimMat);
-        coil.rotation.x = Math.PI / 2;
-        coil.position.set(end * poleX, ry, 0);
-        pivot.add(coil);
+    for (const s of [-1, 1]) {
+      const tower = new THREE.Mesh(towerGeo, housing);
+      tower.position.set(s * poleX, 0.4, 0);
+      pivot.add(tower);
+
+      for (let k = 0; k < 3; k += 1) {
+        const ring = addMesh(
+          new THREE.TorusGeometry(0.135 - k * 0.012, 0.016, 6, 20),
+          coilMat,
+          s * poleX,
+          0.26 + k * 0.125,
+          0,
+          true,
+        );
+        ring.rotation.x = Math.PI / 2;
       }
 
-      const orb = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.118, 18, 18)), coreMat);
-      orb.position.set(end * poleX, 0.6, 0);
+      const orb = new THREE.Mesh(orbGeo, orbMat);
+      orb.position.set(s * poleX, 0.74, 0);
+      orb.userData.noHolo = true;
       pivot.add(orb);
     }
 
-    // Volumetric 3D energy ribbon arcs between the two capacitor poles
-    const segments = 12;
-    const spine1 = new Float32Array((segments + 1) * 3);
-    const spine2 = new Float32Array((segments + 1) * 3);
-    const ribbon1 = createArcRibbonGeometry(segments);
-    const ribbon2 = createArcRibbonGeometry(segments);
-    trackGeo(ribbon1.geo);
-    trackGeo(ribbon2.geo);
-
-    const arcMat1 = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: pal.core,
-        transparent: true,
-        opacity: 0.96,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    const arcMat2 = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: pal.trim,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    pivot.add(new THREE.Mesh(ribbon1.geo, arcMat1));
-    pivot.add(new THREE.Mesh(ribbon2.geo, arcMat2));
-
-    const midGlow = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.095, 0)), coreMat);
-    midGlow.position.set(0, 0.6, 0);
-    pivot.add(midGlow);
+    const arcPts = 20;
+    const arcLines: THREE.Line[] = [];
+    for (let n = 0; n < 2; n += 1) {
+      const geo = trackGeo(new THREE.BufferGeometry());
+      const posAttr = new THREE.BufferAttribute(new Float32Array(arcPts * 3), 3);
+      posAttr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('position', posAttr);
+      const line = new THREE.Line(geo, makeLineGlow(n === 0 ? 4.0 : 2.3, n === 0 ? 0.5 : 0));
+      line.userData.noHolo = true;
+      line.frustumCulled = false;
+      pivot.add(line);
+      arcLines.push(line);
+    }
 
     let arcTimer = 0;
-    const updateArc = (spine: Float32Array, updateRibbon: (s: Float32Array, r: number) => void, jitter: number, radius: number) => {
-      for (let i = 0; i <= segments; i += 1) {
-        const u = i / segments;
-        const envelope = Math.sin(u * Math.PI);
-        spine[i * 3] = THREE.MathUtils.lerp(-poleX, poleX, u);
-        spine[i * 3 + 1] = 0.6 + (Math.random() - 0.5) * jitter * envelope;
-        spine[i * 3 + 2] = (Math.random() - 0.5) * jitter * envelope;
+    const updateArcs = () => {
+      for (let n = 0; n < arcLines.length; n += 1) {
+        const line = arcLines[n]!;
+        const posAttr = line.geometry.attributes.position as THREE.BufferAttribute;
+        const arr = posAttr.array as Float32Array;
+        const amp = 0.09 + n * 0.055;
+        for (let i = 0; i < arcPts; i += 1) {
+          const u = i / (arcPts - 1);
+          const env = Math.sin(u * Math.PI);
+          arr[i * 3] = THREE.MathUtils.lerp(-poleX, poleX, u);
+          arr[i * 3 + 1] = 0.74 + env * (0.12 + (Math.random() - 0.5) * amp * 2);
+          arr[i * 3 + 2] = env * (Math.random() - 0.5) * amp * 2;
+        }
+        posAttr.needsUpdate = true;
       }
-      updateRibbon(spine, radius);
     };
-    updateArc(spine1, ribbon1.updateFromSpine, 0.22, 0.022);
-    updateArc(spine2, ribbon2.updateFromSpine, 0.34, 0.032);
+    updateArcs();
 
-    animators.push((t, dt) => {
-      arcTimer += dt;
-      if (arcTimer >= 0.048) {
-        arcTimer = 0;
-        updateArc(spine1, ribbon1.updateFromSpine, 0.22, 0.022);
-        updateArc(spine2, ribbon2.updateFromSpine, 0.34, 0.032);
+    animators.push((_t, dt) => {
+      arcTimer -= dt;
+      if (arcTimer <= 0) {
+        arcTimer = 0.045;
+        updateArcs();
       }
-      midGlow.rotation.y = t * 5;
-      midGlow.scale.setScalar(0.8 + Math.sin(t * 19) * 0.32);
-      arcMat1.color.copy(coreMat.emissive);
-      arcMat2.color.copy(trimMat.color);
     });
   } else {
-    // SPARK BEACON — floating crystal above hexagonal emitter pad
-    const pad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 0.16, 6)), hullMat);
-    pad.position.y = 0.1;
-    pivot.add(pad);
+    // SPARK BEACON — hex emitter pad + translucent floating crystal with glowing inner core
+    const housing = makeHousing();
+    const glass = makeGlass();
 
-    const halo = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.32, 0.028, 12, 6)), trimMat);
-    halo.rotation.x = Math.PI / 2;
-    halo.position.y = 0.22;
-    pivot.add(halo);
+    addMesh(new THREE.CylinderGeometry(0.29, 0.36, 0.15, 6), housing, 0, 0.075, 0);
+    const baseRing = addMesh(new THREE.TorusGeometry(0.29, 0.02, 6, 30), makeGlow(2.6), 0, 0.165, 0, true);
+    baseRing.rotation.x = Math.PI / 2;
 
-    const crystal = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.24, 0)), coreMat);
-    crystal.scale.set(0.82, 1.55, 0.82);
-    crystal.position.y = 0.55;
-    pivot.add(crystal);
+    const crystalGroup = new THREE.Group();
+    crystalGroup.position.y = 0.58;
 
-    const orbitRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.29, 0.022, 12, 32)), trimMat);
-    orbitRing.position.y = 0.55;
-    pivot.add(orbitRing);
+    const shellGeo = trackGeo(new THREE.OctahedronGeometry(0.25, 0));
+    const shell = new THREE.Mesh(shellGeo, glass);
+    shell.scale.y = 1.5;
+
+    const edges = new THREE.LineSegments(trackGeo(new THREE.EdgesGeometry(shellGeo)), makeLineGlow(3.4));
+    edges.scale.y = 1.5;
+    edges.userData.noHolo = true;
+
+    const core = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.088, 0)), makeGlow(4.0, 0.48));
+    core.scale.y = 1.5;
+    core.userData.noHolo = true;
+
+    crystalGroup.add(shell, edges, core);
+    pivot.add(crystalGroup);
 
     animators.push((t) => {
-      const bob = Math.sin(t * 3.8) * 0.065;
-      crystal.position.y = 0.56 + bob;
-      crystal.rotation.y = t * 2.2;
-      orbitRing.position.y = 0.56 + bob;
-      orbitRing.rotation.x = Math.PI / 3 + Math.sin(t * 2.1) * 0.25;
-      orbitRing.rotation.y = -t * 2.8;
-      halo.rotation.z = t * 0.9;
+      crystalGroup.rotation.y = t * 1.45 + seed;
+      crystalGroup.position.y = 0.58 + Math.sin(t * 2.4 + seed) * 0.06;
     });
   }
 
   let currentMode: ResonatorVisualMode = initialMode;
   let bounceY = 0;
   let bounceVel = 0;
-  let baseEmissive = pal.emissiveIntensity;
-  const white = new THREE.Color(0xffffff);
-  const trimBase = new THREE.Color(pal.trim);
-  const coreBase = new THREE.Color(pal.core);
+
+  const applyGlowColors = (time: number) => {
+    let damagePulse = 1;
+    if (handle.damage > 0) {
+      const glitch = Math.sin(time * 31 + seed) * Math.sin(time * 17.3 + seed * 2);
+      if (glitch > 0.55 - handle.damage * 0.42) {
+        damagePulse = 0.22;
+      }
+    }
+
+    const modeScale = MODE_GLOW_SCALE[currentMode];
+    const flashMix = Math.min(1, handle.flash);
+    for (let i = 0; i < glows.length; i += 1) {
+      const g = glows[i]!;
+      SCRATCH_BASE.copy(accentColor);
+      if (g.whiteMix > 0) {
+        SCRATCH_BASE.lerp(PURE_WHITE, g.whiteMix);
+      }
+      SCRATCH_COLOR.copy(SCRATCH_BASE).multiplyScalar(g.k * modeScale * damagePulse);
+      if (flashMix > 0.01) {
+        SCRATCH_COLOR.lerp(WHITE_HDR, flashMix);
+      }
+      g.mat.color.copy(SCRATCH_COLOR);
+    }
+
+    const emissiveScalar = Math.min(1, handle.flash) * 2.4;
+    for (let i = 0; i < housings.length; i += 1) {
+      housings[i]!.emissive.setScalar(emissiveScalar);
+    }
+  };
 
   const handle: AnimatedResonatorHandle = {
     id,
@@ -504,32 +480,43 @@ export function createResonatorMesh(
     targetYaw: 0,
     currentYaw: 0,
     targetPosition: new THREE.Vector3(),
+    baseY: 0,
     flash: 0,
     shake: 0,
+    damage: 0,
     setMode(mode) {
       if (mode === currentMode) return;
       currentMode = mode;
       const next = PALETTES[mode];
-      baseEmissive = next.emissiveIntensity;
-      trimBase.setHex(next.trim);
-      coreBase.setHex(next.core);
-      hullMat.color.setHex(next.hull);
-      hullMat.emissive.setHex(next.trim);
-      hullMat.emissiveIntensity = next.transparent ? 0.28 : 0.06;
-      hullMat.transparent = next.transparent;
-      hullMat.opacity = next.opacity;
-      trimMat.color.setHex(next.trim);
-      trimMat.emissive.setHex(next.trim);
-      trimMat.transparent = next.transparent;
-      trimMat.opacity = next.transparent ? Math.min(0.92, next.opacity + 0.25) : 1;
-      coreMat.emissive.setHex(next.core);
-      coreMat.transparent = next.transparent;
-      coreMat.opacity = next.transparent ? 0.92 : 1;
-      glowMat.color.setHex(next.trim);
-      glowMat.opacity = next.transparent ? 0.16 : 0.22;
+      accentColor.setHex(next.accent);
+      for (const h of housings) {
+        h.color.setHex(next.housing);
+        h.transparent = next.transparent;
+        h.opacity = next.hullOpacity;
+      }
+      for (const g of glasses) {
+        g.color.copy(accentColor).multiplyScalar(0.42);
+        g.emissive.copy(accentColor).multiplyScalar(0.14);
+        g.opacity = next.glassOpacity;
+      }
+      for (const g of glows) {
+        if (g.mat instanceof THREE.MeshBasicMaterial) {
+          g.mat.transparent = next.transparent;
+          g.mat.opacity = next.transparent ? 0.88 : 1;
+        } else {
+          g.mat.opacity = next.transparent ? 0.82 : 1;
+        }
+      }
+      applyGlowColors(0);
+    },
+    setDamage(fraction) {
+      handle.damage = Math.max(0, Math.min(1, fraction));
+    },
+    triggerFlash(intensity = 1) {
+      handle.flash = Math.max(handle.flash, intensity);
     },
     triggerRotateFlash() {
-      handle.flash = 1;
+      handle.flash = Math.max(handle.flash, 1.0);
       bounceVel = Math.max(bounceVel, 3.4);
     },
     triggerRejectShake() {
@@ -538,7 +525,7 @@ export function createResonatorMesh(
     triggerPlaceBounce() {
       bounceY = 0.34;
       bounceVel = -2.2;
-      handle.flash = 0.85;
+      handle.flash = Math.max(handle.flash, 0.85);
     },
     update(time, dt) {
       let diff = handle.targetYaw - handle.currentYaw;
@@ -553,17 +540,15 @@ export function createResonatorMesh(
       bounceY += bounceVel * dt;
       pivot.position.y = Math.max(-0.08, bounceY);
 
-      group.position.lerp(handle.targetPosition, Math.min(1, dt * 20));
+      const moveAlpha = 1 - Math.exp(-dt * 18);
+      group.position.x = THREE.MathUtils.lerp(group.position.x, handle.targetPosition.x, moveAlpha);
+      group.position.z = THREE.MathUtils.lerp(group.position.z, handle.targetPosition.z, moveAlpha);
+      group.position.y = THREE.MathUtils.lerp(group.position.y, handle.targetPosition.y + handle.baseY, moveAlpha);
 
-      if (handle.flash > 0.001) {
-        handle.flash = Math.max(0, handle.flash - dt * 4.5);
-        trimMat.emissive.copy(trimBase).lerp(white, handle.flash * 0.75);
-        trimMat.emissiveIntensity = baseEmissive + handle.flash * 1.8;
-        coreMat.emissiveIntensity = baseEmissive * 1.12 + handle.flash * 2.0;
+      if (handle.flash > 0.004) {
+        handle.flash *= Math.exp(-dt * 6.0);
       } else {
-        trimMat.emissive.copy(trimBase);
-        trimMat.emissiveIntensity = baseEmissive;
-        coreMat.emissiveIntensity = baseEmissive * 1.12;
+        handle.flash = 0;
       }
 
       if (handle.shake > 0.001) {
@@ -575,10 +560,10 @@ export function createResonatorMesh(
         pivot.rotation.z = 0;
       }
 
-      glowMat.opacity = (PALETTES[currentMode].transparent ? 0.14 : 0.21) + Math.sin(time * 3.4) * 0.035;
+      applyGlowColors(time);
 
-      for (const fn of animators) {
-        fn(time, dt);
+      for (let i = 0; i < animators.length; i += 1) {
+        animators[i]!(time, dt);
       }
     },
     dispose() {
@@ -590,73 +575,58 @@ export function createResonatorMesh(
   return handle;
 }
 
+/**
+ * Builds an exact wireframe EdgesGeometry hologram cloned from the real 3D resonator model
+ * (hovering above shattered tiles with periodic holographic glitch flickers).
+ */
 export function createShatteredHologram(resonator: PlacedResonator, colorHex: number): {
   group: THREE.Group;
-  update: (time: number) => void;
+  update: (time: number, tileLift?: number) => void;
   dispose: () => void;
 } {
-  const group = new THREE.Group();
+  const holo = new THREE.Group();
   const center = resonatorCenterLocal(resonator.row, resonator.col, resonator.size, resonator.orientation);
-  group.position.set(center.x, 0.24, center.z);
-  group.rotation.y = orientationToYaw(resonator.orientation);
+  holo.position.set(center.x, 0.04, center.z);
+  holo.rotation.y = orientationToYaw(resonator.orientation);
 
-  const length = resonator.size * TILE_STEP - 0.16;
-  const height = resonator.type === 'titan' ? 0.56 : resonator.type === 'spark' ? 0.62 : 0.44;
-  const width = resonator.type === 'titan' ? 0.78 : 0.68;
-
-  const boxGeo = new THREE.BoxGeometry(length, height, width);
-  const edgesGeo = new THREE.EdgesGeometry(boxGeo);
-  boxGeo.dispose();
-
-  const lineMat = new THREE.LineBasicMaterial({
-    color: colorHex,
+  const mat = new THREE.LineBasicMaterial({
+    color: new THREE.Color(colorHex).multiplyScalar(1.85),
     transparent: true,
     opacity: 0.72,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
+    fog: false,
   });
-  const wireframe = new THREE.LineSegments(edgesGeo, lineMat);
-  wireframe.position.y = height / 2;
-  group.add(wireframe);
 
-  const innerGeo =
-    resonator.type === 'spark'
-      ? new THREE.OctahedronGeometry(0.24, 0)
-      : resonator.type === 'titan'
-        ? new THREE.TorusGeometry(0.36, 0.05, 8, 18)
-        : new THREE.CylinderGeometry(0.11, 0.11, Math.max(0.4, length - 0.5), 8);
-  const innerEdges = new THREE.EdgesGeometry(innerGeo);
-  innerGeo.dispose();
+  const edgeGeos: THREE.BufferGeometry[] = [];
+  const temp = createResonatorMesh('holo-src', resonator.type, resonator.size, 'magenta');
+  temp.group.updateMatrixWorld(true);
+  const inv = temp.group.matrixWorld.clone().invert();
 
-  const innerMat = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.36,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+  temp.pivot.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || obj.userData.noHolo) return;
+    const edgeGeo = new THREE.EdgesGeometry(obj.geometry, 20);
+    edgeGeos.push(edgeGeo);
+    const segs = new THREE.LineSegments(edgeGeo, mat);
+    segs.matrixAutoUpdate = false;
+    segs.matrix.multiplyMatrices(inv, obj.matrixWorld);
+    holo.add(segs);
   });
-  const innerWire = new THREE.LineSegments(innerEdges, innerMat);
-  innerWire.position.y = height / 2 + 0.04;
-  if (resonator.type === 'prism' || resonator.type === 'pulse') {
-    innerWire.rotation.z = Math.PI / 2;
-  } else if (resonator.type === 'titan') {
-    innerWire.rotation.y = Math.PI / 2;
-  }
-  group.add(innerWire);
+  temp.dispose();
+
+  const seed = resonator.row * 1.7 + resonator.col * 2.3;
 
   return {
-    group,
-    update(time) {
-      const flicker = 0.55 + Math.sin(time * 9 + resonator.row * 1.7 + resonator.col) * 0.16;
-      lineMat.opacity = flicker;
-      innerMat.opacity = flicker * 0.48;
-      group.position.y = 0.22 + Math.sin(time * 2.4 + resonator.col) * 0.025;
+    group: holo,
+    update(time, tileLift = 0) {
+      const glitch = Math.sin(time * 13 + seed) > 0.96 ? 0.25 : 1;
+      mat.opacity = (0.44 + 0.24 * Math.sin(time * 2.5 + seed)) * glitch;
+      holo.position.y = tileLift + 0.05 + Math.sin(time * 1.5 + seed) * 0.035;
     },
     dispose() {
-      edgesGeo.dispose();
-      innerEdges.dispose();
-      lineMat.dispose();
-      innerMat.dispose();
+      for (const g of edgeGeos) g.dispose();
+      mat.dispose();
     },
   };
 }

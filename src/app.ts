@@ -1,8 +1,16 @@
 import { BattleDirector } from './app/battle-director';
 import { PlacementController } from './app/placement-controller';
 import { SoundEngine } from './audio/synth';
-import { chooseBotAction } from './game/ai';
 import {
+  chooseBotAction,
+  loadBotDifficulty,
+  saveBotDifficulty,
+  type BotDifficulty,
+} from './game/ai';
+import {
+  BOARD_SIZE,
+  OVERDRIVE_MAX,
+  clampScanAnchor,
   cloneFleet,
   coordKey,
   createMatchState,
@@ -37,11 +45,13 @@ export class PrismStrikeApp {
   private locale: Locale = detectInitialLocale();
   private screen: ScreenKind = 'lobby';
   private mode: GameMode = 'ai';
+  private botDifficulty: BotDifficulty = loadBotDifficulty();
   private overdriveEnabled = true;
   private quickBattle = false;
   private zoomLevel = 1.0;
   private settingsOpen = false;
   private fleetPopoverSide: BoardSide | null = null;
+  private leaveConfirmOpen = false;
 
   // Local match state (ai & hotseat)
   private localMatch: MatchState | null = null;
@@ -57,7 +67,7 @@ export class PrismStrikeApp {
   private shieldTargetLabel: string | null = null;
   private shieldKey = 0;
   private shieldTimer: number | null = null;
-  private botTimer: number | null = null;
+  private readonly botTimers = new Set<number>();
   private copyResetTimer: number | null = null;
   private ghostActive = false;
 
@@ -70,6 +80,7 @@ export class PrismStrikeApp {
   private copiedLink = false;
   private waitingRematch = false;
   private peerDisconnected = false;
+  private peerLeftOpenRoom = false;
   private reconnecting = false;
   private peerReconnecting = false;
 
@@ -91,6 +102,8 @@ export class PrismStrikeApp {
         onCellRightClick: (side, coord) => this.handleCellRightClick(side, coord),
         onPlacementDragStart: (coord) => this.placement.startBoardDrag(coord),
         onPlacementDragEnd: (coord) => this.placement.endDrag(coord),
+        onTraySelect: (type) => this.placement.selectBlueprint(type),
+        onTrayDragStart: (type) => this.placement.startTrayDrag(type),
         onZoomChange: (zoom) => {
           const rounded = Math.round(zoom * 100) / 100;
           if (rounded !== this.zoomLevel) {
@@ -99,13 +112,13 @@ export class PrismStrikeApp {
           }
         },
       },
-      { self: t.ownMatrix, enemy: t.enemyMatrix },
+      { tray: t.placementTrayCaption },
     );
 
     this.placement = new PlacementController(
       this.arena,
       this.sound,
-      () => this.screen === 'placement' && !this.isWaitingLanFleet(),
+      () => this.screen === 'placement' && !this.isWaitingLanFleet() && !this.peerLeftOpenRoom,
       () => this.renderHud(),
     );
 
@@ -115,7 +128,7 @@ export class PrismStrikeApp {
       setDisplayedView: (view) => {
         this.displayedView = view;
       },
-      isActiveSession: () => this.screen !== 'lobby' && !this.peerDisconnected,
+      isActiveSession: () => this.screen !== 'lobby' && !this.peerDisconnected && !this.peerLeftOpenRoom,
       syncSceneFromView: (view, immediate) => this.syncSceneFromView(view, immediate),
       onRenderHud: () => this.renderHud(),
       onResolutionComplete: (result, resolvedView) => this.finalizeResolution(result, resolvedView),
@@ -125,6 +138,14 @@ export class PrismStrikeApp {
       onToggleLocale: () => this.toggleLocale(),
       onSetLocale: (locale) => this.setLocale(locale),
       onSetQuality: (preset) => this.setQuality(preset),
+      onSetCameraView: (mode) => {
+        this.arena.setCameraViewMode(mode);
+        this.renderHud();
+      },
+      onToggleCameraView: () => {
+        this.arena.toggleCameraViewMode();
+        this.renderHud();
+      },
       onToggleSettings: () => {
         this.settingsOpen = !this.settingsOpen;
         if (this.settingsOpen) this.fleetPopoverSide = null;
@@ -157,7 +178,18 @@ export class PrismStrikeApp {
         this.sound.toggleMute();
         this.renderHud();
       },
-      onLeaveToLobby: () => this.returnToLobby(),
+      onLeaveToLobby: () => this.requestLeaveToLobby(),
+      onConfirmLeave: () => this.returnToLobby(),
+      onCancelLeave: () => {
+        if (!this.leaveConfirmOpen) return;
+        this.leaveConfirmOpen = false;
+        this.renderHud();
+      },
+      onSetBotDifficulty: (difficulty) => {
+        this.botDifficulty = difficulty;
+        saveBotDifficulty(difficulty);
+        this.renderHud();
+      },
       onStartAi: () => this.startLocalMatch('ai'),
       onStartHotseat: () => this.startLocalMatch('hotseat'),
       onOpenLan: () => this.openLanSetup(),
@@ -188,7 +220,11 @@ export class PrismStrikeApp {
       onRevealShieldNow: () => this.finishPrivacyShield(),
       onSelectTool: (tool) => {
         this.sound.unlock();
-        this.activeTool = this.activeTool === tool && tool !== 'fire' ? 'fire' : tool;
+        const nextTool = this.activeTool === tool && tool !== 'fire' ? 'fire' : tool;
+        if (nextTool !== this.activeTool) {
+          this.sound.playRotate();
+        }
+        this.activeTool = nextTool;
         this.refreshEnemyHover();
         this.renderHud();
       },
@@ -198,7 +234,10 @@ export class PrismStrikeApp {
     this.lan = new LanClient((ev) => this.handleLanEvent(ev));
 
     window.addEventListener('pointerdown', this.unlockAudioOnce, { passive: true });
+    window.addEventListener('pointerup', this.requestGyroPermissionOnce, { once: true, passive: true });
     window.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('pointerover', this.onUiPointerOver);
+    document.addEventListener('click', this.onUiClick);
     document.addEventListener('gesturestart', this.preventBrowserZoom, { passive: false });
     document.addEventListener('gesturechange', this.preventBrowserZoom, { passive: false });
     document.addEventListener('dblclick', this.preventBrowserZoom, { passive: false });
@@ -219,6 +258,32 @@ export class PrismStrikeApp {
     this.sound.unlock();
   };
 
+  private requestGyroPermissionOnce = (): void => {
+    const devOri = window.DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<string>;
+    } | undefined;
+    if (devOri && typeof devOri.requestPermission === 'function') {
+      void devOri.requestPermission().catch(() => undefined);
+    }
+  };
+
+  private onUiPointerOver = (e: PointerEvent): void => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    const btn = target.closest('.btn:not(:disabled), .mode-btn:not(:disabled), .icon-btn:not(:disabled), .seg-btn:not(:disabled)');
+    if (!btn) return;
+    if (e.relatedTarget instanceof Node && btn.contains(e.relatedTarget)) return;
+    this.sound.playUiHover();
+  };
+
+  private onUiClick = (e: MouseEvent): void => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('.btn:not(:disabled), .mode-btn:not(:disabled), .icon-btn:not(:disabled), .seg-btn:not(:disabled), .toggle-row')) {
+      this.sound.playUiClick();
+    }
+  };
+
   private preventBrowserZoom = (e: Event): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     e.preventDefault();
@@ -227,6 +292,25 @@ export class PrismStrikeApp {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     this.sound.unlock();
+
+    if (e.code === 'KeyM') {
+      this.sound.toggleMute();
+      this.renderHud();
+      return;
+    }
+
+    if (e.code === 'KeyV' && (this.screen === 'placement' || this.screen === 'battle')) {
+      this.arena.toggleCameraViewMode();
+      this.sound.playUiClick();
+      this.renderHud();
+      return;
+    }
+
+    if (e.code === 'Escape' && this.leaveConfirmOpen) {
+      this.leaveConfirmOpen = false;
+      this.renderHud();
+      return;
+    }
 
     if (e.code === 'Escape' && (this.settingsOpen || this.fleetPopoverSide !== null)) {
       this.settingsOpen = false;
@@ -238,11 +322,27 @@ export class PrismStrikeApp {
     if (this.screen === 'placement' && (e.code === 'KeyR' || e.code === 'Space')) {
       e.preventDefault();
       this.placement.rotateActive(true);
-    } else if (this.screen === 'battle' && e.code === 'Escape' && this.activeTool !== 'fire') {
-      this.activeTool = 'fire';
-      this.refreshEnemyHover();
-      this.renderHud();
-    } else if (this.screen === 'placement' || this.screen === 'battle') {
+    } else if (this.screen === 'battle') {
+      if (e.code === 'Escape' && this.activeTool !== 'fire') {
+        this.activeTool = 'fire';
+        this.refreshEnemyHover();
+        this.renderHud();
+        return;
+      }
+      if ((e.code === 'Digit1' || e.code === 'Digit2') && this.canCurrentViewerAct()) {
+        const view = this.displayedView;
+        if (view?.config.overdriveEnabled && view.self.overdrive >= OVERDRIVE_MAX) {
+          const desired: TargetTool = e.code === 'Digit1' ? 'scan' : 'ricochet';
+          this.activeTool = this.activeTool === desired ? 'fire' : desired;
+          this.sound.playRotate();
+          this.refreshEnemyHover();
+          this.renderHud();
+          return;
+        }
+      }
+    }
+
+    if (this.screen === 'placement' || this.screen === 'battle') {
       if (e.key === '+' || e.key === '=') {
         this.zoomLevel = this.arena.zoomIn();
         this.renderHud();
@@ -258,10 +358,10 @@ export class PrismStrikeApp {
 
   private clearTimers(): void {
     this.battle.clear();
-    if (this.botTimer !== null) {
-      window.clearTimeout(this.botTimer);
-      this.botTimer = null;
+    for (const id of this.botTimers) {
+      window.clearTimeout(id);
     }
+    this.botTimers.clear();
     if (this.shieldTimer !== null) {
       window.clearTimeout(this.shieldTimer);
       this.shieldTimer = null;
@@ -270,6 +370,14 @@ export class PrismStrikeApp {
       window.clearTimeout(this.copyResetTimer);
       this.copyResetTimer = null;
     }
+  }
+
+  private scheduleBotStep(fn: () => void, ms: number): void {
+    const id = window.setTimeout(() => {
+      this.botTimers.delete(id);
+      fn();
+    }, ms);
+    this.botTimers.add(id);
   }
 
   private toggleLocale(): void {
@@ -283,13 +391,28 @@ export class PrismStrikeApp {
     document.documentElement.lang = this.locale;
     const t = DICTIONARIES[this.locale];
     this.stageEl.setAttribute('aria-label', t.stageAriaLabel);
-    this.arena.setCaptions(t.ownMatrix, t.enemyMatrix);
+    this.arena.setTrayCaption(t.placementTrayCaption);
     this.renderHud();
   }
 
   private setQuality(preset: QualityPreset): void {
     this.arena.setQualityPreset(preset);
     this.renderHud();
+  }
+
+  private requestLeaveToLobby(): void {
+    const needsConfirm =
+      this.screen === 'battle' ||
+      this.screen === 'handoff' ||
+      (this.screen === 'placement' && (this.mode === 'lan' || this.placement.draftFleet.length > 0));
+    if (needsConfirm && !this.peerDisconnected && !this.peerLeftOpenRoom) {
+      this.leaveConfirmOpen = true;
+      this.settingsOpen = false;
+      this.fleetPopoverSide = null;
+      this.renderHud();
+      return;
+    }
+    this.returnToLobby();
   }
 
   private returnToLobby(): void {
@@ -307,9 +430,11 @@ export class PrismStrikeApp {
     this.copiedLink = false;
     this.waitingRematch = false;
     this.peerDisconnected = false;
+    this.peerLeftOpenRoom = false;
     this.reconnecting = false;
     this.peerReconnecting = false;
     this.ghostActive = false;
+    this.leaveConfirmOpen = false;
     this.activeTool = 'fire';
     this.settingsOpen = false;
     this.fleetPopoverSide = null;
@@ -350,6 +475,7 @@ export class PrismStrikeApp {
 
   private beginPlacement(player: PlayerIndex): void {
     this.screen = 'placement';
+    this.sound.setMusicLevel(0.65);
     this.sound.setPulseState(false, 0);
     this.arena.setFocusMode('placement');
     this.placement.reset(player);
@@ -365,6 +491,7 @@ export class PrismStrikeApp {
     this.roomCode = '';
     this.lanInvite = null;
     this.peerDisconnected = false;
+    this.peerLeftOpenRoom = false;
     this.reconnecting = false;
     this.peerReconnecting = false;
     this.screen = 'lan-setup';
@@ -443,7 +570,28 @@ export class PrismStrikeApp {
       this.roomCode = event.code;
       this.overdriveEnabled = event.overdriveEnabled;
       this.lanBusy = false;
+      this.peerLeftOpenRoom = false;
+      this.peerDisconnected = false;
       this.cleanUrlRoomParam();
+      void fetchLanInvite(event.code)
+        .then((info) => {
+          if (this.roomCode === event.code) {
+            this.lanInvite = info;
+          }
+        })
+        .catch(() => undefined);
+      return;
+    }
+
+    if (event.type === 'peer_joined') {
+      const wasOpenWaiting = this.peerLeftOpenRoom || this.peerReconnecting;
+      this.peerLeftOpenRoom = false;
+      this.peerReconnecting = false;
+      this.peerDisconnected = false;
+      if (wasOpenWaiting) {
+        this.sound.playConfirm();
+      }
+      this.renderHud();
       return;
     }
 
@@ -470,6 +618,7 @@ export class PrismStrikeApp {
 
     if (event.type === 'peer_reconnected') {
       this.peerReconnecting = false;
+      this.peerLeftOpenRoom = false;
       this.renderHud();
       return;
     }
@@ -484,11 +633,34 @@ export class PrismStrikeApp {
       return;
     }
 
-    if (event.type === 'peer_left' || event.type === 'disconnected') {
+    if (event.type === 'peer_left') {
+      this.clearTimers();
+      this.awaitingLanAction = false;
+      this.peerReconnecting = false;
+      this.peerLeftOpenRoom = true;
+      this.ghostActive = false;
+      this.arena.setOpponentGhostCursor(null);
+      this.sound.setPulseState(false, 0);
+      if (this.roomCode && !this.lanInvite) {
+        void fetchLanInvite(this.roomCode)
+          .then((info) => {
+            if (this.roomCode === event.code) {
+              this.lanInvite = info;
+              this.renderHud();
+            }
+          })
+          .catch(() => undefined);
+      }
+      this.renderHud();
+      return;
+    }
+
+    if (event.type === 'disconnected') {
       this.clearTimers();
       this.awaitingLanAction = false;
       this.reconnecting = false;
       this.peerReconnecting = false;
+      this.peerLeftOpenRoom = false;
       this.peerDisconnected = true;
       this.ghostActive = false;
       this.arena.setOpponentGhostCursor(null);
@@ -519,10 +691,18 @@ export class PrismStrikeApp {
       const prevPhase = this.displayedView?.phase;
       this.displayedView = event.state;
       this.waitingRematch = false;
+      if (event.connectedCount >= 2) {
+        this.peerLeftOpenRoom = false;
+        this.peerReconnecting = false;
+        this.peerDisconnected = false;
+      }
 
       if (event.state.phase === 'placement') {
         if (this.screen !== 'placement' || prevPhase === 'finished') {
           this.beginPlacement(event.state.viewerIndex);
+          if (event.state.self.ready && event.state.self.resonators.length > 0) {
+            this.arena.syncPlacementBoard(event.state.self.resonators, true);
+          }
         } else {
           this.renderHud();
         }
@@ -548,7 +728,7 @@ export class PrismStrikeApp {
   private confirmDraftFleet(): void {
     if (!this.placement.isComplete()) return;
     this.sound.unlock();
-    this.sound.playPlace();
+    this.sound.playConfirm();
 
     if (this.mode === 'lan') {
       this.lan.submitFleet(cloneFleet(this.placement.draftFleet));
@@ -646,12 +826,21 @@ export class PrismStrikeApp {
     }
 
     if (this.screen === 'battle' && side === 'enemy' && this.canCurrentViewerAct()) {
+      const view = this.displayedView;
+      if (!view) return;
+
+      const effCoord = this.activeTool === 'scan' ? clampScanAnchor(coord.row, coord.col) : coord;
+      if (this.activeTool !== 'scan' && view.enemy.shots[coordKey(effCoord.row, effCoord.col)] !== undefined) {
+        this.sound.playReject();
+        return;
+      }
+
       const action: TurnAction =
         this.activeTool === 'scan'
-          ? { kind: 'scan', row: coord.row, col: coord.col }
+          ? { kind: 'scan', row: effCoord.row, col: effCoord.col }
           : this.activeTool === 'ricochet'
-            ? { kind: 'ricochet', row: coord.row, col: coord.col }
-            : { kind: 'fire', row: coord.row, col: coord.col };
+            ? { kind: 'ricochet', row: effCoord.row, col: effCoord.col }
+            : { kind: 'fire', row: effCoord.row, col: effCoord.col };
       this.dispatchPlayerAction(action);
     }
   }
@@ -676,6 +865,7 @@ export class PrismStrikeApp {
       this.awaitingLanAction ||
       this.shieldTargetLabel !== null ||
       this.peerDisconnected ||
+      this.peerLeftOpenRoom ||
       this.reconnecting
     ) {
       return false;
@@ -709,12 +899,18 @@ export class PrismStrikeApp {
   }
 
   private enterBattleView(view: ClientMatchView, immediate = false): void {
+    const wasInBattle = this.screen === 'battle';
     this.screen = 'battle';
     this.displayedView = view;
     this.activeTool = 'fire';
+    this.leaveConfirmOpen = false;
     this.arena.setFocusMode(this.mode === 'hotseat' && this.quickBattle ? 'quick-battle' : 'battle');
     this.syncSceneFromView(view, immediate);
+    this.sound.setMusicLevel(1.0);
     this.sound.setPulseState(true, view.tension);
+    if (!wasInBattle) {
+      this.sound.playBattleStart();
+    }
     this.renderHud();
   }
 
@@ -727,6 +923,7 @@ export class PrismStrikeApp {
     this.arena.setOpponentGhostCursor(null);
     this.arena.clearHovers();
     this.arena.setFocusMode('victory');
+    this.arena.flashVictory();
     this.zoomLevel = this.arena.getZoom();
     this.syncSceneFromView(view, false, false);
     this.sound.setPulseState(false, 0);
@@ -802,12 +999,24 @@ export class PrismStrikeApp {
       return;
     }
 
+    const prevOverdrive = this.displayedView?.self.overdrive ?? 0;
+    const prevActivePlayer = this.displayedView?.activePlayer;
+
     this.sound.setPulseState(true, resolvedView.tension);
+
+    if (
+      resolvedView.config.overdriveEnabled &&
+      prevOverdrive < OVERDRIVE_MAX &&
+      resolvedView.self.overdrive >= OVERDRIVE_MAX
+    ) {
+      this.sound.playCharged();
+    }
 
     if (this.mode === 'hotseat' && this.localMatch && result.nextPlayer !== this.localViewer) {
       this.localViewer = result.nextPlayer;
       const swapped = this.computeLocalView(this.localViewer);
       this.displayedView = swapped;
+      this.sound.playTurn();
       if (this.quickBattle) {
         this.syncSceneFromView(swapped, true, true);
         this.renderHud();
@@ -815,6 +1024,10 @@ export class PrismStrikeApp {
         this.triggerPrivacyShield(this.localViewer);
       }
       return;
+    }
+
+    if (prevActivePlayer !== undefined && resolvedView.activePlayer !== prevActivePlayer) {
+      this.sound.playTurn();
     }
 
     this.displayedView = resolvedView;
@@ -828,17 +1041,44 @@ export class PrismStrikeApp {
   }
 
   private scheduleBotTurn(): void {
-    if (this.botTimer !== null) window.clearTimeout(this.botTimer);
-    this.botTimer = window.setTimeout(() => {
-      this.botTimer = null;
+    for (const id of this.botTimers) window.clearTimeout(id);
+    this.botTimers.clear();
+
+    this.scheduleBotStep(() => {
       if (!this.localMatch || this.localMatch.phase !== 'battle' || this.localMatch.activePlayer !== 1) return;
       const botView = toClientView(this.localMatch, 1);
-      const action = chooseBotAction(botView);
-      const result = performAction(this.localMatch, 1, action);
-      if (!result.ok) return;
-      const postPlayerView = this.computeLocalView(0);
-      this.battle.enqueue({ result, nextView: postPlayerView });
-    }, 640);
+      const action = chooseBotAction(botView, Math.random, this.botDifficulty);
+      const reticleSize = action.kind === 'scan' ? 2 : 1;
+      const maxIdx = BOARD_SIZE - reticleSize;
+      const hops = this.botDifficulty === 'architect' ? 1 : 2;
+
+      // Animate bot's magenta laser reticle hunting across the player's defense grid before firing
+      let delay = 0;
+      for (let i = 0; i < hops; i += 1) {
+        const hopRow = Math.max(0, Math.min(maxIdx, action.row + Math.round((Math.random() - 0.5) * 5)));
+        const hopCol = Math.max(0, Math.min(maxIdx, action.col + Math.round((Math.random() - 0.5) * 5)));
+        this.scheduleBotStep(() => {
+          if (!this.localMatch || this.localMatch.phase !== 'battle' || this.localMatch.activePlayer !== 1) return;
+          this.arena.setOpponentGhostCursor({ row: hopRow, col: hopCol }, reticleSize);
+        }, delay);
+        delay += 210 + Math.floor(Math.random() * 110);
+      }
+
+      // Lock onto real target cell briefly, then fire
+      this.scheduleBotStep(() => {
+        if (!this.localMatch || this.localMatch.phase !== 'battle' || this.localMatch.activePlayer !== 1) return;
+        this.arena.setOpponentGhostCursor({ row: action.row, col: action.col }, reticleSize);
+      }, delay);
+
+      this.scheduleBotStep(() => {
+        this.arena.setOpponentGhostCursor(null);
+        if (!this.localMatch || this.localMatch.phase !== 'battle' || this.localMatch.activePlayer !== 1) return;
+        const result = performAction(this.localMatch, 1, action);
+        if (!result.ok) return;
+        const postPlayerView = this.computeLocalView(0);
+        this.battle.enqueue({ result, nextView: postPlayerView });
+      }, delay + 250);
+    }, 320);
   }
 
   private requestRematch(): void {
@@ -857,7 +1097,7 @@ export class PrismStrikeApp {
     const view = this.displayedView;
 
     let selfLabel = t.you;
-    let enemyLabel = this.mode === 'ai' ? t.bot : t.opponent;
+    let enemyLabel = this.mode === 'ai' ? t.botDifficultyName[this.botDifficulty] : t.opponent;
     let placementPlayerLabel = t.you;
     let turnText = '';
     let isEnemyTurnTone = false;
@@ -879,12 +1119,15 @@ export class PrismStrikeApp {
       locale: this.locale,
       muted: this.sound.isMuted(),
       qualityPreset: this.arena.getQualityPreset(),
+      cameraViewMode: this.arena.getCameraViewMode(),
       settingsOpen: this.settingsOpen,
       fleetPopoverSide: this.fleetPopoverSide,
       zoom: this.zoomLevel,
       mode: this.mode,
+      botDifficulty: this.botDifficulty,
       overdriveEnabled: this.overdriveEnabled,
       quickBattle: this.quickBattle,
+      leaveConfirmOpen: this.leaveConfirmOpen,
       roomCode: this.roomCode,
       joinCodeDraft: this.joinCodeDraft,
       lanInvite: this.lanInvite,
@@ -910,6 +1153,7 @@ export class PrismStrikeApp {
       ghostActive: this.ghostActive,
       waitingRematch: this.waitingRematch,
       peerDisconnected: this.peerDisconnected,
+      peerLeftOpenRoom: this.peerLeftOpenRoom,
     });
   }
 
@@ -920,7 +1164,10 @@ export class PrismStrikeApp {
     this.hud.dispose();
     this.arena.dispose();
     window.removeEventListener('pointerdown', this.unlockAudioOnce);
+    window.removeEventListener('pointerup', this.requestGyroPermissionOnce);
     window.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('pointerover', this.onUiPointerOver);
+    document.removeEventListener('click', this.onUiClick);
     document.removeEventListener('gesturestart', this.preventBrowserZoom);
     document.removeEventListener('gesturechange', this.preventBrowserZoom);
     document.removeEventListener('dblclick', this.preventBrowserZoom);

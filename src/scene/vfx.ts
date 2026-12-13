@@ -2,44 +2,44 @@ import * as THREE from 'three';
 
 export type PopupTone = 'hit' | 'chain' | 'shattered' | 'void' | 'scan' | 'ricochet';
 
-interface CrossRibbon {
-  geo: THREE.BufferGeometry;
-  positions: Float32Array;
-  posAttr: THREE.BufferAttribute;
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+interface FlashSlot {
+  light: THREE.PointLight;
+  life: number;
+  max: number;
+  peak: number;
 }
 
 interface ActiveBeam {
-  start: THREE.Vector3;
-  control: THREE.Vector3;
-  end: THREE.Vector3;
-  elapsed: number;
-  duration: number;
+  curve: THREE.QuadraticBezierCurve3;
+  geo: THREE.TubeGeometry;
+  mat: THREE.MeshBasicMaterial;
+  headMat: THREE.MeshBasicMaterial;
   head: THREE.Mesh;
-  outerRibbon: CrossRibbon;
-  coreRibbon: CrossRibbon;
-  light: THREE.PointLight;
-  onImpact: () => void;
-  impacted: boolean;
-}
-
-interface ActiveArc {
-  outerRibbon: CrossRibbon;
-  coreRibbon: CrossRibbon;
+  group: THREE.Group;
+  segments: number;
+  perSeg: number;
+  tailLen: number;
   elapsed: number;
   duration: number;
+  maxTime: number;
   onImpact: () => void;
   impacted: boolean;
 }
 
 interface ActivePillar {
   group: THREE.Group;
-  coreMat: THREE.MeshBasicMaterial;
-  auraMat: THREE.MeshBasicMaterial;
-  ring: THREE.Mesh;
-  ringMat: THREE.MeshBasicMaterial;
-  light: THREE.PointLight;
+  outer: THREE.Mesh;
+  inner: THREE.Mesh;
+  outerMat: THREE.ShaderMaterial;
+  innerMat: THREE.ShaderMaterial;
+  elapsed: number;
+  duration: number;
+}
+
+interface ActiveRing {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  maxRadius: number;
   elapsed: number;
   duration: number;
 }
@@ -47,105 +47,122 @@ interface ActivePillar {
 interface ShardSlot {
   active: boolean;
   pos: THREE.Vector3;
-  rot: THREE.Euler;
-  velocity: THREE.Vector3;
+  rot: THREE.Vector3;
+  vel: THREE.Vector3;
   spin: THREE.Vector3;
-  baseScale: number;
-  elapsed: number;
-  duration: number;
-  baseColor: THREE.Color;
+  size: number;
+  grav: number;
+  life: number;
+  max: number;
+  color: THREE.Color;
 }
 
 interface ActiveScanWave {
   group: THREE.Group;
-  frameMat: THREE.MeshBasicMaterial;
-  sheetMat: THREE.MeshBasicMaterial;
+  plane: THREE.Mesh;
+  boxGeo: THREE.BoxGeometry;
+  edgesGeo: THREE.EdgesGeometry;
+  edgesMat: THREE.LineBasicMaterial;
+  fillMat: THREE.MeshBasicMaterial;
+  planeGeo: THREE.PlaneGeometry;
+  planeMat: THREE.MeshBasicMaterial;
   elapsed: number;
   duration: number;
 }
 
-interface ActivePopup {
-  el: HTMLDivElement;
-  worldPos: THREE.Vector3;
-  elapsed: number;
-  duration: number;
-  rise: number;
+const MAX_SHARD_POOL = 320;
+const FLASH_LIGHT_POOL = 4;
+
+function hdrColor(hex: number, scale: number): THREE.Color {
+  return new THREE.Color(hex).multiplyScalar(scale);
 }
 
-const WHITE = new THREE.Color(0xffffff);
-const UP = new THREE.Vector3(0, 1, 0);
-const ALT_UP = new THREE.Vector3(1, 0, 0);
-const TRAIL_SAMPLES = 20;
-const ARC_SAMPLES = 13;
-const MAX_SHARD_POOL = 128;
-
-function createCrossRibbon(samples: number, color: number, opacity: number): CrossRibbon {
-  const positions = new Float32Array(samples * 4 * 3);
-  const indices: number[] = [];
-  for (let i = 0; i < samples - 1; i += 1) {
-    const a0 = i * 4;
-    const a1 = a0 + 1;
-    const a2 = (i + 1) * 4;
-    const a3 = a2 + 1;
-    indices.push(a0, a1, a2, a1, a3, a2);
-
-    const b0 = i * 4 + 2;
-    const b1 = b0 + 1;
-    const b2 = (i + 1) * 4 + 2;
-    const b3 = b2 + 1;
-    indices.push(b0, b1, b2, b1, b3, b2);
-  }
-  const geo = new THREE.BufferGeometry();
-  const posAttr = new THREE.BufferAttribute(positions, 3);
-  posAttr.setUsage(THREE.DynamicDrawUsage);
-  geo.setAttribute('position', posAttr);
-  geo.setIndex(indices);
-
-  const mat = new THREE.MeshBasicMaterial({
+function makeAdditiveMat(color: THREE.Color, opacity = 1): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
     color,
     transparent: true,
     opacity,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
     depthWrite: false,
+    toneMapped: false,
+    fog: false,
+    side: THREE.DoubleSide,
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.frustumCulled = false;
-  return { geo, positions, posAttr, mesh, mat };
+}
+
+/** Custom GLSL plasma impact column with scrolling energy bands & radial filaments (NaN-safe for iOS Metal/Safari). */
+function createPlasmaColumnMaterial(colorHex: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    fog: false,
+    uniforms: {
+      uColor: { value: hdrColor(colorHex, 3.0) },
+      uT: { value: 0 },
+      uAlpha: { value: 1 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uT;
+      uniform float uAlpha;
+      varying vec2 vUv;
+      void main() {
+        // Clamp base strictly > 0 before pow() to avoid NaN on iOS Safari / Apple GPU HalfFloat bloom targets
+        float t = clamp(1.0 - vUv.y, 0.0001, 1.0);
+        float fade = pow(t, 1.6) * smoothstep(1.0, 0.96, vUv.y);
+        float bands = 0.65 + 0.35 * sin(vUv.y * 40.0 - uT * 30.0);
+        float edge = 0.55 + 0.45 * sin(vUv.x * 6.2831 * 3.0 + uT * 8.0);
+        vec3 col = max(uColor * fade * bands * edge * max(uAlpha, 0.0), vec3(0.0));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
 }
 
 export class ArenaVfx {
   private readonly root = new THREE.Group();
+  private readonly flashes: FlashSlot[] = [];
   private readonly beams: ActiveBeam[] = [];
-  private readonly arcs: ActiveArc[] = [];
   private readonly pillars: ActivePillar[] = [];
+  private readonly rings: ActiveRing[] = [];
   private readonly scanWaves: ActiveScanWave[] = [];
-  private readonly popups: ActivePopup[] = [];
+  private readonly timers = new Set<number>();
 
-  // Single InstancedMesh pool for all shatter crystal shards (1 draw call total)
+  // Single InstancedMesh pool for all sparks, splashes & shatter crystal shards (1 draw call total)
   private readonly shardGeo: THREE.BufferGeometry;
-  private readonly shardMat: THREE.MeshStandardMaterial;
+  private readonly shardMat: THREE.MeshBasicMaterial;
   private readonly shardInstanced: THREE.InstancedMesh;
   private readonly shardSlots: ShardSlot[] = [];
-  private maxShardsPerBurst = 56;
+  private shardCursor = 0;
+  private maxShardsPerBurst = 90;
 
   private readonly headGeo: THREE.SphereGeometry;
-  private readonly pillarCoreGeo: THREE.CylinderGeometry;
-  private readonly pillarAuraGeo: THREE.CylinderGeometry;
+  private readonly columnGeo: THREE.CylinderGeometry;
   private readonly ringGeo: THREE.RingGeometry;
-  private readonly scanBoxGeo: THREE.BoxGeometry;
-  private readonly scanSheetGeo: THREE.PlaneGeometry;
 
   // Scratch vectors/matrices for zero-allocation update()
   private readonly projected = new THREE.Vector3();
-  private readonly scratchSpine: THREE.Vector3[];
-  private readonly scratchTangent = new THREE.Vector3();
-  private readonly scratchSideA = new THREE.Vector3();
-  private readonly scratchSideB = new THREE.Vector3();
+  private readonly scratchPoint = new THREE.Vector3();
+  private readonly scratchEuler = new THREE.Euler();
   private readonly scratchQuat = new THREE.Quaternion();
   private readonly scratchScale = new THREE.Vector3();
   private readonly scratchMat4 = new THREE.Matrix4();
   private readonly scratchColor = new THREE.Color();
+  private readonly scratchBox = new THREE.Box3();
+  private readonly scratchBoxCenter = new THREE.Vector3();
+  private readonly scratchBoxSize = new THREE.Vector3();
+  private readonly scratchVec = new THREE.Vector3();
+  private readonly scratchDir = new THREE.Vector3();
 
   constructor(
     scene: THREE.Scene,
@@ -153,26 +170,25 @@ export class ArenaVfx {
   ) {
     scene.add(this.root);
 
-    this.scratchSpine = Array.from({ length: Math.max(TRAIL_SAMPLES, ARC_SAMPLES) }, () => new THREE.Vector3());
+    // Pre-allocated fixed pool of dynamic flash PointLights (zero runtime shader recompilation!)
+    for (let i = 0; i < FLASH_LIGHT_POOL; i += 1) {
+      const light = new THREE.PointLight(0xffffff, 0, 10, 1.55);
+      scene.add(light);
+      this.flashes.push({ light, life: 0, max: 1, peak: 0 });
+    }
 
-    const shardShape = new THREE.Shape();
-    shardShape.moveTo(0, 0.24);
-    shardShape.lineTo(-0.16, -0.14);
-    shardShape.lineTo(0.18, -0.08);
-    shardShape.closePath();
-    this.shardGeo = new THREE.ExtrudeGeometry(shardShape, {
-      depth: 0.036,
-      bevelEnabled: false,
-    });
-    this.shardGeo.center();
+    // Crisp 3D crystal triangle shard geometry (1 draw call for all active shards)
+    this.shardGeo = new THREE.BufferGeometry();
+    this.shardGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([0, 0.5, 0, -0.45, -0.35, 0.1, 0.45, -0.3, -0.1], 3),
+    );
+    this.shardGeo.computeVertexNormals();
 
-    this.shardMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xffffff,
-      emissiveIntensity: 1.85,
-      metalness: 0.25,
-      roughness: 0.14,
+    this.shardMat = new THREE.MeshBasicMaterial({
       side: THREE.DoubleSide,
+      toneMapped: false,
+      fog: false,
     });
     this.shardInstanced = new THREE.InstancedMesh(this.shardGeo, this.shardMat, MAX_SHARD_POOL);
     this.shardInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -184,115 +200,141 @@ export class ArenaVfx {
       this.shardSlots.push({
         active: false,
         pos: new THREE.Vector3(),
-        rot: new THREE.Euler(),
-        velocity: new THREE.Vector3(),
+        rot: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
         spin: new THREE.Vector3(),
-        baseScale: 1,
-        elapsed: 0,
-        duration: 1,
-        baseColor: new THREE.Color(0xffffff),
+        size: 0.1,
+        grav: 1,
+        life: 0,
+        max: 1,
+        color: new THREE.Color(0xffffff),
       });
     }
 
-    this.headGeo = new THREE.SphereGeometry(0.21, 16, 16);
-    this.pillarCoreGeo = new THREE.CylinderGeometry(0.14, 0.28, 12.5, 20, 1, true);
-    this.pillarCoreGeo.translate(0, 6.25, 0);
-    this.pillarAuraGeo = new THREE.CylinderGeometry(0.38, 0.68, 11.2, 20, 1, true);
-    this.pillarAuraGeo.translate(0, 5.6, 0);
-    this.ringGeo = new THREE.RingGeometry(0.32, 0.54, 36);
+    this.headGeo = new THREE.SphereGeometry(0.16, 12, 10);
+    this.columnGeo = new THREE.CylinderGeometry(0.48, 0.48, 1, 24, 1, true);
+    this.columnGeo.translate(0, 0.5, 0);
+    this.ringGeo = new THREE.RingGeometry(0.84, 1.0, 56);
     this.ringGeo.rotateX(-Math.PI / 2);
-    this.scanBoxGeo = new THREE.BoxGeometry(2.05, 0.08, 2.05);
-    this.scanSheetGeo = new THREE.PlaneGeometry(2.02, 2.02);
-    this.scanSheetGeo.rotateX(-Math.PI / 2);
+  }
+
+  private scheduleTimer(fn: () => void, ms: number): void {
+    const id = window.setTimeout(() => {
+      this.timers.delete(id);
+      fn();
+    }, ms);
+    this.timers.add(id);
   }
 
   setMaxShards(maxShards: number): void {
-    this.maxShardsPerBurst = Math.max(16, Math.min(MAX_SHARD_POOL, maxShards));
+    this.maxShardsPerBurst = Math.max(24, Math.min(MAX_SHARD_POOL, maxShards));
   }
 
-  private fillCrossRibbon(ribbon: CrossRibbon, samples: number, maxRadius: number, taperHead = false): void {
-    const pos = ribbon.positions;
-    for (let i = 0; i < samples; i += 1) {
-      const p = this.scratchSpine[i]!;
-      const prev = this.scratchSpine[Math.max(0, i - 1)]!;
-      const next = this.scratchSpine[Math.min(samples - 1, i + 1)]!;
-      this.scratchTangent.subVectors(next, prev);
-      if (this.scratchTangent.lengthSq() < 1e-8) {
-        this.scratchTangent.set(1, 0, 0);
-      } else {
-        this.scratchTangent.normalize();
+  flashLight(position: THREE.Vector3, colorHex: number, peak = 45, duration = 0.38): void {
+    let slot = this.flashes[0]!;
+    for (let i = 1; i < this.flashes.length; i += 1) {
+      if (this.flashes[i]!.life < slot.life) {
+        slot = this.flashes[i]!;
       }
-
-      const refUp = Math.abs(this.scratchTangent.y) > 0.92 ? ALT_UP : UP;
-      this.scratchSideA.crossVectors(this.scratchTangent, refUp).normalize();
-      this.scratchSideB.crossVectors(this.scratchTangent, this.scratchSideA).normalize();
-
-      const u = i / (samples - 1);
-      // Taper tail smoothly to a sharp point; optionally taper both ends for arcs
-      const profile = taperHead ? 0.22 + Math.sin(u * Math.PI) * 0.78 : Math.pow(1 - u, 1.35);
-      const r = maxRadius * profile;
-
-      const ax = this.scratchSideA.x * r;
-      const ay = this.scratchSideA.y * r;
-      const az = this.scratchSideA.z * r;
-      const bx = this.scratchSideB.x * r;
-      const by = this.scratchSideB.y * r;
-      const bz = this.scratchSideB.z * r;
-
-      const base = i * 12;
-      pos[base] = p.x - ax;
-      pos[base + 1] = p.y - ay;
-      pos[base + 2] = p.z - az;
-
-      pos[base + 3] = p.x + ax;
-      pos[base + 4] = p.y + ay;
-      pos[base + 5] = p.z + az;
-
-      pos[base + 6] = p.x - bx;
-      pos[base + 7] = p.y - by;
-      pos[base + 8] = p.z - bz;
-
-      pos[base + 9] = p.x + bx;
-      pos[base + 10] = p.y + by;
-      pos[base + 11] = p.z + bz;
     }
-    ribbon.posAttr.needsUpdate = true;
+    slot.light.position.copy(position);
+    slot.light.color.setHex(colorHex);
+    slot.life = duration;
+    slot.max = duration;
+    slot.peak = peak;
   }
 
+  private spawnShard(
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    size: number,
+    color: THREE.Color,
+    life: number,
+    grav = 1,
+  ): void {
+    const s = this.shardSlots[this.shardCursor]!;
+    this.shardCursor = (this.shardCursor + 1) % MAX_SHARD_POOL;
+    s.active = true;
+    s.pos.copy(pos);
+    s.vel.copy(vel);
+    s.rot.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+    s.spin.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18);
+    s.size = size;
+    s.grav = grav;
+    s.life = life;
+    s.max = life;
+    s.color.copy(color);
+  }
+
+  spawnRing(worldPos: THREE.Vector3, colorHex: number, maxRadius = 2.6, duration = 0.58, yOffset = 0.04): void {
+    const mat = makeAdditiveMat(hdrColor(colorHex, 2.5), 1);
+    const mesh = new THREE.Mesh(this.ringGeo, mat);
+    mesh.position.set(worldPos.x, worldPos.y + yOffset, worldPos.z);
+    mesh.scale.setScalar(0.2);
+    this.root.add(mesh);
+    this.rings.push({ mesh, mat, maxRadius, elapsed: 0, duration });
+  }
+
+  spawnSparks(worldPos: THREE.Vector3, colorHex: number, count = 24, speed = 6.5): void {
+    const base = new THREE.Color(colorHex);
+    const white = new THREE.Color(0xffffff);
+    const actual = Math.min(count, Math.max(12, Math.floor(this.maxShardsPerBurst * 0.45)));
+    for (let i = 0; i < actual; i += 1) {
+      this.scratchDir.set(Math.random() - 0.5, Math.random() * 1.2 + 0.25, Math.random() - 0.5).normalize();
+      this.scratchDir.multiplyScalar(speed * (0.4 + Math.random()));
+      this.scratchVec.set(worldPos.x, worldPos.y + 0.18, worldPos.z);
+      this.scratchColor.copy(base).lerp(white, Math.random() * 0.55).multiplyScalar(2.8);
+      this.spawnShard(this.scratchVec, this.scratchDir, 0.05 + Math.random() * 0.055, this.scratchColor, 0.48 + Math.random() * 0.38);
+    }
+  }
+
+  /** Smooth 3D parabolic TubeGeometry beam animated via setDrawRange (zero per-frame CPU geometry rebuild). */
   launchParabolicBeam(
     start: THREE.Vector3,
     end: THREE.Vector3,
-    color: number,
+    colorHex: number,
     onImpact: () => void,
-    duration = 0.34,
+    duration = 0.36,
+    arcLift?: number,
+    radius = 0.058,
   ): void {
-    const mid = start.clone().lerp(end, 0.5);
     const dist = start.distanceTo(end);
-    mid.y += Math.max(4.4, Math.min(8.2, dist * 0.44));
+    const mid = start.clone().lerp(end, 0.5);
+    mid.y += arcLift ?? Math.max(3.6, Math.min(7.8, dist * 0.34 + 1.4));
 
-    const headMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const curve = new THREE.QuadraticBezierCurve3(start.clone(), mid, end.clone());
+    const segments = 64;
+    const radialSegments = 6;
+    const geo = new THREE.TubeGeometry(curve, segments, radius, radialSegments, false);
+    const perSeg = radialSegments * 6;
+    geo.setDrawRange(0, 0);
+
+    const mat = makeAdditiveMat(hdrColor(colorHex, 3.1));
+    const tube = new THREE.Mesh(geo, mat);
+    tube.frustumCulled = false;
+
+    const headMat = makeAdditiveMat(hdrColor(0xffffff, 3.8));
     const head = new THREE.Mesh(this.headGeo, headMat);
     head.position.copy(start);
-    this.root.add(head);
 
-    const outerRibbon = createCrossRibbon(TRAIL_SAMPLES, color, 0.78);
-    const coreRibbon = createCrossRibbon(TRAIL_SAMPLES, 0xffffff, 0.95);
-    this.root.add(outerRibbon.mesh, coreRibbon.mesh);
+    const group = new THREE.Group();
+    group.add(tube, head);
+    this.root.add(group);
 
-    const light = new THREE.PointLight(color, 8.5, 8, 1.5);
-    light.position.copy(start);
-    this.root.add(light);
-
+    const tailLen = 0.38;
     this.beams.push({
-      start: start.clone(),
-      control: mid,
-      end: end.clone(),
+      curve,
+      geo,
+      mat,
+      headMat,
+      head,
+      group,
+      segments,
+      perSeg,
+      tailLen,
       elapsed: 0,
       duration,
-      head,
-      outerRibbon,
-      coreRibbon,
-      light,
+      maxTime: duration * (1 + tailLen) + 0.05,
       onImpact,
       impacted: false,
     });
@@ -302,296 +344,345 @@ export class ArenaVfx {
     start: THREE.Vector3,
     end: THREE.Vector3,
     onImpact: () => void,
-    duration = 0.2,
+    duration = 0.24,
   ): void {
-    for (let i = 0; i < ARC_SAMPLES; i += 1) {
-      const u = i / (ARC_SAMPLES - 1);
-      const env = Math.sin(u * Math.PI);
-      const p = this.scratchSpine[i]!;
-      p.copy(start).lerp(end, u);
-      p.y += env * 1.18 + (Math.random() - 0.5) * 0.32 * env;
-      p.x += (Math.random() - 0.5) * 0.28 * env;
-      p.z += (Math.random() - 0.5) * 0.28 * env;
-    }
-
-    const outerRibbon = createCrossRibbon(ARC_SAMPLES, 0xffd644, 0.92);
-    const coreRibbon = createCrossRibbon(ARC_SAMPLES, 0xffffff, 0.96);
-    this.fillCrossRibbon(outerRibbon, ARC_SAMPLES, 0.085, true);
-    this.fillCrossRibbon(coreRibbon, ARC_SAMPLES, 0.032, true);
-    this.root.add(outerRibbon.mesh, coreRibbon.mesh);
-
-    this.arcs.push({ outerRibbon, coreRibbon, elapsed: 0, duration, onImpact, impacted: false });
+    this.launchParabolicBeam(start, end, 0xff9a3d, onImpact, duration, 1.45, 0.044);
   }
 
-  spawnHitPillar(worldPos: THREE.Vector3, color: number, mega = false): void {
+  /** Custom GLSL plasma impact column + expanding ring + sparks + pooled flash light. */
+  spawnHitPillar(worldPos: THREE.Vector3, colorHex: number, mega = false): void {
     const group = new THREE.Group();
-    group.position.set(worldPos.x, 0.16, worldPos.z);
+    group.position.set(worldPos.x, worldPos.y, worldPos.z);
 
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.96,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const auraMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: mega ? 0.84 : 0.64,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-
-    const core = new THREE.Mesh(this.pillarCoreGeo, coreMat);
-    const aura = new THREE.Mesh(this.pillarAuraGeo, auraMat);
-    if (mega) {
-      core.scale.set(1.65, 1.35, 1.65);
-      aura.scale.set(2.1, 1.35, 2.1);
-    }
-    group.add(core, aura);
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(this.ringGeo, ringMat);
-    ring.position.y = 0.08;
-    group.add(ring);
-
-    const light = new THREE.PointLight(color, mega ? 18 : 11, mega ? 11 : 7.5, 1.4);
-    light.position.y = 1.6;
-    group.add(light);
-
+    const outerMat = createPlasmaColumnMaterial(colorHex);
+    const innerMat = createPlasmaColumnMaterial(0xffffff);
+    const outer = new THREE.Mesh(this.columnGeo, outerMat);
+    const inner = new THREE.Mesh(this.columnGeo, innerMat);
+    inner.scale.set(0.24, 1, 0.24);
+    group.add(outer, inner);
     this.root.add(group);
+
     this.pillars.push({
       group,
-      coreMat,
-      auraMat,
-      ring,
-      ringMat,
-      light,
+      outer,
+      inner,
+      outerMat,
+      innerMat,
       elapsed: 0,
-      duration: mega ? 0.72 : 0.52,
+      duration: mega ? 0.85 : 0.68,
     });
+
+    this.spawnRing(worldPos, colorHex, mega ? 4.4 : 3.1, mega ? 0.72 : 0.54);
+    this.spawnSparks(worldPos, colorHex, mega ? 34 : 24, mega ? 8.2 : 6.6);
+    this.flashLight(
+      this.scratchVec.set(worldPos.x, worldPos.y + 1.2, worldPos.z),
+      colorHex,
+      mega ? 75 : 52,
+      mega ? 0.5 : 0.4,
+    );
+  }
+
+  /** Sonar ring + falling abyss shards for missed shots. */
+  spawnMissSplash(worldPos: THREE.Vector3, colorHex = 0x3d63ff): void {
+    this.spawnRing(worldPos, colorHex, 1.45, 0.68);
+    const secondPos = worldPos.clone();
+    this.scheduleTimer(() => {
+      this.spawnRing(secondPos, colorHex, 0.92, 0.56);
+    }, 115);
+
+    const count = 14;
+    this.scratchColor.setHex(colorHex).multiplyScalar(2.1);
+    for (let i = 0; i < count; i += 1) {
+      const a = (i / count) * Math.PI * 2;
+      this.scratchVec.set(worldPos.x + Math.cos(a) * 0.28, worldPos.y + 0.1, worldPos.z + Math.sin(a) * 0.28);
+      this.scratchDir.set(Math.cos(a) * 1.25, -2.4 - Math.random() * 1.8, Math.sin(a) * 1.25);
+      this.spawnShard(this.scratchVec, this.scratchDir, 0.068, this.scratchColor, 0.68, 0.22);
+    }
+
+    this.flashLight(
+      this.scratchVec.set(worldPos.x, worldPos.y + 0.65, worldPos.z),
+      colorHex,
+      16,
+      0.3,
+    );
+  }
+
+  /** Explodes 3D crystal triangles directly from the destroyed resonator's real 3D bounding box. */
+  spawnShatterFromObject(object: THREE.Object3D, colorHex: number): void {
+    object.updateMatrixWorld(true);
+    this.scratchBox.setFromObject(object);
+    if (this.scratchBox.isEmpty()) return;
+
+    this.scratchBox.getCenter(this.scratchBoxCenter);
+    this.scratchBox.getSize(this.scratchBoxSize);
+    const total = this.maxShardsPerBurst;
+
+    for (let i = 0; i < total; i += 1) {
+      this.scratchVec.set(
+        this.scratchBox.min.x + Math.random() * Math.max(0.25, this.scratchBoxSize.x),
+        this.scratchBox.min.y + Math.random() * Math.max(0.25, this.scratchBoxSize.y),
+        this.scratchBox.min.z + Math.random() * Math.max(0.25, this.scratchBoxSize.z),
+      );
+      this.scratchDir.subVectors(this.scratchVec, this.scratchBoxCenter).setY(0);
+      if (this.scratchDir.lengthSq() < 1e-5) {
+        this.scratchDir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+      }
+      this.scratchDir.normalize().multiplyScalar(2.1 + Math.random() * 5.2);
+      this.scratchDir.y = 3.2 + Math.random() * 6.0;
+
+      const isWhite = Math.random() < 0.28;
+      this.scratchColor
+        .setHex(isWhite ? 0xffffff : colorHex)
+        .multiplyScalar(isWhite ? 3.0 : 1.65 + Math.random() * 1.35);
+
+      this.spawnShard(
+        this.scratchVec,
+        this.scratchDir,
+        0.12 + Math.random() * 0.2,
+        this.scratchColor,
+        1.15 + Math.random() * 0.72,
+      );
+    }
+
+    const ringOrigin = this.scratchBoxCenter.clone().setY(this.scratchBox.min.y);
+    this.spawnRing(ringOrigin, colorHex, 4.6, 0.78);
+    this.flashLight(this.scratchBoxCenter, 0xffffff, 88, 0.48);
   }
 
   spawnShatterShards(centers: THREE.Vector3[], colorHex: number): void {
-    const total = Math.min(this.maxShardsPerBurst, 18 + centers.length * 10);
-    let spawned = 0;
-
-    for (let sIdx = 0; sIdx < MAX_SHARD_POOL && spawned < total; sIdx += 1) {
-      const slot = this.shardSlots[sIdx]!;
-      if (slot.active) continue;
-
-      const origin = centers[spawned % centers.length]!;
+    if (centers.length === 0) return;
+    const total = Math.min(this.maxShardsPerBurst, 28 + centers.length * 14);
+    for (let i = 0; i < total; i += 1) {
+      const origin = centers[i % centers.length]!;
       const angle = Math.random() * Math.PI * 2;
-      const speed = 2.6 + Math.random() * 5.8;
-
-      slot.active = true;
-      slot.pos.set(
+      const speed = 2.4 + Math.random() * 5.4;
+      this.scratchVec.set(
         origin.x + (Math.random() - 0.5) * 0.7,
-        0.38 + Math.random() * 0.4,
+        origin.y + 0.25 + Math.random() * 0.4,
         origin.z + (Math.random() - 0.5) * 0.7,
       );
-      slot.rot.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
-      slot.velocity.set(Math.cos(angle) * speed, 4.5 + Math.random() * 6.2, Math.sin(angle) * speed);
-      slot.spin.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
-      slot.baseScale = 0.55 + Math.random() * 0.95;
-      slot.elapsed = 0;
-      slot.duration = 0.92 + Math.random() * 0.45;
-      slot.baseColor.setHex(colorHex);
-      spawned += 1;
+      this.scratchDir.set(Math.cos(angle) * speed, 3.8 + Math.random() * 5.8, Math.sin(angle) * speed);
+      const isWhite = Math.random() < 0.28;
+      this.scratchColor.setHex(isWhite ? 0xffffff : colorHex).multiplyScalar(isWhite ? 3.0 : 2.1);
+      this.spawnShard(this.scratchVec, this.scratchDir, 0.12 + Math.random() * 0.19, this.scratchColor, 1.1 + Math.random() * 0.6);
     }
+    const mid = centers[Math.floor(centers.length / 2)]!;
+    this.spawnRing(mid, colorHex, 4.5, 0.76);
+    this.flashLight(mid, 0xffffff, 84, 0.46);
   }
 
-  spawnScanWave(centerWorld: THREE.Vector3): void {
+  /** Holographic 2×2 ECHO SCAN prism box with oscillating scan laser plane. */
+  spawnScanWave(centerWorld: THREE.Vector3, colorHex = 0x7dfff0): void {
     const group = new THREE.Group();
-    group.position.set(centerWorld.x, 0.34, centerWorld.z);
+    group.position.set(centerWorld.x, centerWorld.y, centerWorld.z);
 
-    const frameMat = new THREE.MeshBasicMaterial({
-      color: 0xffd644,
+    const boxGeo = new THREE.BoxGeometry(2.06, 1.4, 2.06);
+    boxGeo.translate(0, 0.7, 0);
+    const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+    const edgesMat = new THREE.LineBasicMaterial({
+      color: hdrColor(colorHex, 2.8),
       transparent: true,
-      opacity: 0.92,
-      wireframe: true,
-      blending: THREE.AdditiveBlending,
+      opacity: 1,
+      toneMapped: false,
     });
-    group.add(new THREE.Mesh(this.scanBoxGeo, frameMat));
+    const edges = new THREE.LineSegments(edgesGeo, edgesMat);
 
-    const sheetMat = new THREE.MeshBasicMaterial({
-      color: 0x2ef2ff,
-      transparent: true,
-      opacity: 0.44,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    group.add(new THREE.Mesh(this.scanSheetGeo, sheetMat));
+    const fillMat = makeAdditiveMat(hdrColor(colorHex, 0.25), 0.45);
+    const fill = new THREE.Mesh(boxGeo, fillMat);
 
+    const planeGeo = new THREE.PlaneGeometry(2.04, 2.04);
+    planeGeo.rotateX(-Math.PI / 2);
+    const planeMat = makeAdditiveMat(hdrColor(colorHex, 1.6), 0.8);
+    const plane = new THREE.Mesh(planeGeo, planeMat);
+
+    group.add(edges, fill, plane);
     this.root.add(group);
-    this.scanWaves.push({ group, frameMat, sheetMat, elapsed: 0, duration: 0.78 });
+
+    this.scanWaves.push({
+      group,
+      plane,
+      boxGeo,
+      edgesGeo,
+      edgesMat,
+      fillMat,
+      planeGeo,
+      planeMat,
+      elapsed: 0,
+      duration: 1.4,
+    });
+
+    this.flashLight(
+      this.scratchVec.set(centerWorld.x, centerWorld.y + 1.0, centerWorld.z),
+      colorHex,
+      24,
+      0.55,
+    );
   }
 
-  spawnComicPopup(worldPos: THREE.Vector3, text: string, tone: PopupTone): void {
+  /**
+   * Pure GPU-composited CSS @keyframes Spider-Verse halftone comic popup.
+   * Projects world position once on spawn — zero DOM mutations inside requestAnimationFrame!
+   */
+  spawnComicPopup(
+    worldPos: THREE.Vector3,
+    text: string,
+    tone: PopupTone,
+    camera: THREE.PerspectiveCamera,
+    width: number,
+    height: number,
+    options: { size?: number; dy?: number; delayMs?: number } = {},
+  ): void {
+    this.projected.copy(worldPos).add(this.scratchVec.set(0, 0.85, 0)).project(camera);
+    if (this.projected.z > 1) return;
+
+    const rawX = (this.projected.x * 0.5 + 0.5) * width;
+    const rawY = (-this.projected.y * 0.5 + 0.5) * height + (options.dy ?? 0);
+    const padX = Math.min(130, width * 0.28);
+    const sx = Math.max(padX, Math.min(width - padX, rawX));
+    const sy = Math.max(76, Math.min(height - 76, rawY));
+
     const el = document.createElement('div');
     el.className = `comic-popup comic-popup--${tone}`;
-    const tilt = ((Math.random() - 0.5) * 12).toFixed(1);
+    el.style.left = `${sx.toFixed(1)}px`;
+    el.style.top = `${sy.toFixed(1)}px`;
+    const tilt = ((Math.random() - 0.5) * 14).toFixed(1);
     el.style.setProperty('--tilt', `${tilt}deg`);
+    el.style.setProperty('--pop-size', String(options.size ?? 1));
+    if (options.delayMs) {
+      el.style.animationDelay = `${options.delayMs}ms`;
+    }
+
     const span = document.createElement('span');
     span.className = 'comic-popup__text';
     span.textContent = text;
-    span.setAttribute('data-text', text);
     el.appendChild(span);
     this.popupContainer.appendChild(el);
 
-    this.popups.push({
-      el,
-      worldPos: worldPos.clone().add(new THREE.Vector3(0, 1.05, 0)),
-      elapsed: 0,
-      duration: tone === 'shattered' || tone === 'chain' ? 1.18 : 0.88,
-      rise: tone === 'void' ? 28 : 54,
-    });
+    const ttl = 1280 + (options.delayMs ?? 0);
+    this.scheduleTimer(() => {
+      el.remove();
+    }, ttl);
   }
 
   clearPopups(): void {
-    for (const p of this.popups) {
-      p.el.remove();
-    }
-    this.popups.length = 0;
+    this.popupContainer.innerHTML = '';
   }
 
-  update(dt: number, camera: THREE.PerspectiveCamera, width: number, height: number): void {
-    // Parabolic 3D ribbon beams
+  update(dt: number, realDt = dt): void {
+    // Update pooled flash lights using realDt so flashes decay naturally during hit-stop
+    for (let i = 0; i < this.flashes.length; i += 1) {
+      const f = this.flashes[i]!;
+      if (f.life > 0) {
+        f.life = Math.max(0, f.life - realDt);
+        const k = f.life / f.max;
+        f.light.intensity = f.peak * k * k;
+      } else {
+        f.light.intensity = 0;
+      }
+    }
+
+    // Parabolic TubeGeometry beams
     for (let i = this.beams.length - 1; i >= 0; i -= 1) {
       const b = this.beams[i]!;
       b.elapsed += dt;
-      const t = Math.min(1, b.elapsed / b.duration);
-      const easeT = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const p = Math.min(1, b.elapsed / b.duration);
+      const eased = 1 - Math.pow(1 - p, 1.6);
+      const tail = Math.max(0, b.elapsed / b.duration - b.tailLen);
+      const startSeg = Math.floor(Math.min(1, tail) * b.segments);
+      const endSeg = Math.floor(eased * b.segments);
+      b.geo.setDrawRange(startSeg * b.perSeg, Math.max(0, endSeg - startSeg) * b.perSeg);
 
-      const tailSpan = 0.44;
-      for (let s = 0; s < TRAIL_SAMPLES; s += 1) {
-        const u = Math.max(0, easeT - (s / (TRAIL_SAMPLES - 1)) * tailSpan);
-        const inv = 1 - u;
-        this.scratchSpine[s]!.set(
-          inv * inv * b.start.x + 2 * inv * u * b.control.x + u * u * b.end.x,
-          inv * inv * b.start.y + 2 * inv * u * b.control.y + u * u * b.end.y,
-          inv * inv * b.start.z + 2 * inv * u * b.control.z + u * u * b.end.z,
-        );
+      b.curve.getPoint(eased, this.scratchPoint);
+      b.head.position.copy(this.scratchPoint);
+      b.head.scale.setScalar(1 + Math.sin(b.elapsed * 58) * 0.2);
+      b.head.visible = p < 1;
+
+      if (p >= 1 && !b.impacted) {
+        b.impacted = true;
+        b.onImpact();
       }
-
-      this.fillCrossRibbon(b.outerRibbon, TRAIL_SAMPLES, 0.14, false);
-      this.fillCrossRibbon(b.coreRibbon, TRAIL_SAMPLES, 0.055, false);
-
-      b.head.position.copy(this.scratchSpine[0]!);
-      b.light.position.copy(b.head.position);
-
-      if (t >= 1) {
-        if (!b.impacted) {
-          b.impacted = true;
-          b.onImpact();
-        }
-        const fade = Math.max(0, 1 - (b.elapsed - b.duration) / 0.15);
-        b.head.visible = false;
-        b.light.intensity = 8.5 * fade;
-        b.outerRibbon.mat.opacity = 0.78 * fade;
-        b.coreRibbon.mat.opacity = 0.95 * fade;
-        if (fade <= 0) {
-          this.root.remove(b.head, b.outerRibbon.mesh, b.coreRibbon.mesh, b.light);
-          (b.head.material as THREE.Material).dispose();
-          b.outerRibbon.geo.dispose();
-          b.outerRibbon.mat.dispose();
-          b.coreRibbon.geo.dispose();
-          b.coreRibbon.mat.dispose();
-          this.beams.splice(i, 1);
-        }
+      if (b.elapsed >= b.maxTime) {
+        this.root.remove(b.group);
+        b.geo.dispose();
+        b.mat.dispose();
+        b.headMat.dispose();
+        this.beams.splice(i, 1);
       }
     }
 
-    // Ricochet 3D ribbon arcs
-    for (let i = this.arcs.length - 1; i >= 0; i -= 1) {
-      const a = this.arcs[i]!;
-      a.elapsed += dt;
-      if (a.elapsed >= a.duration * 0.55 && !a.impacted) {
-        a.impacted = true;
-        a.onImpact();
-      }
-      const alpha = Math.max(0, 1 - a.elapsed / (a.duration * 1.45));
-      a.outerRibbon.mat.opacity = 0.92 * alpha;
-      a.coreRibbon.mat.opacity = 0.96 * alpha;
-      if (alpha <= 0) {
-        this.root.remove(a.outerRibbon.mesh, a.coreRibbon.mesh);
-        a.outerRibbon.geo.dispose();
-        a.outerRibbon.mat.dispose();
-        a.coreRibbon.geo.dispose();
-        a.coreRibbon.mat.dispose();
-        this.arcs.splice(i, 1);
-      }
-    }
-
-    // Plasma impact pillars
+    // GLSL plasma impact columns
     for (let i = this.pillars.length - 1; i >= 0; i -= 1) {
       const p = this.pillars[i]!;
       p.elapsed += dt;
-      const u = Math.min(1, p.elapsed / p.duration);
-      const pinch = Math.max(0.04, 1 - u * 0.88);
-      p.group.children[0]!.scale.x = pinch * (p.duration > 0.6 ? 1.65 : 1);
-      p.group.children[0]!.scale.z = pinch * (p.duration > 0.6 ? 1.65 : 1);
-      p.group.children[1]!.scale.x = (0.7 + u * 0.9) * (p.duration > 0.6 ? 2.1 : 1);
-      p.group.children[1]!.scale.z = (0.7 + u * 0.9) * (p.duration > 0.6 ? 2.1 : 1);
-      p.coreMat.opacity = (1 - u) * (1 - u);
-      p.auraMat.opacity = (1 - u) * 0.65;
-      const ringScale = 0.6 + u * (p.duration > 0.6 ? 5.6 : 3.4);
-      p.ring.scale.setScalar(ringScale);
-      p.ringMat.opacity = (1 - u) * 0.92;
-      p.light.intensity = (1 - u) * (p.duration > 0.6 ? 18 : 11);
-      if (u >= 1) {
+      const k = Math.min(1, p.elapsed / p.duration);
+      const w = k < 0.12 ? k / 0.12 : 1 - (k - 0.12) / 0.88;
+      const megaBoost = p.duration > 0.75 ? 1.38 : 1.0;
+      const h = (2.0 + Math.min(1, k * 6) * 12.0) * megaBoost;
+      const rOuter = (0.2 + w * 1.1) * megaBoost;
+      const rInner = (0.08 + w * 0.3) * megaBoost;
+      p.outer.scale.set(rOuter, h, rOuter);
+      p.inner.scale.set(rInner, h * 1.05, rInner);
+      p.outerMat.uniforms.uT!.value = p.elapsed;
+      p.innerMat.uniforms.uT!.value = p.elapsed;
+      p.outerMat.uniforms.uAlpha!.value = w;
+      p.innerMat.uniforms.uAlpha!.value = w;
+
+      if (k >= 1) {
         this.root.remove(p.group);
-        p.coreMat.dispose();
-        p.auraMat.dispose();
-        p.ringMat.dispose();
+        p.outerMat.dispose();
+        p.innerMat.dispose();
         this.pillars.splice(i, 1);
       }
     }
 
-    // Instanced shatter crystal shards (1 draw call for all active shards)
+    // Shockwave & sonar rings
+    for (let i = this.rings.length - 1; i >= 0; i -= 1) {
+      const r = this.rings[i]!;
+      r.elapsed += dt;
+      const k = Math.min(1, r.elapsed / r.duration);
+      const ease = 1 - Math.pow(1 - k, 3);
+      r.mesh.scale.setScalar(0.2 + ease * r.maxRadius);
+      r.mat.opacity = 1 - k;
+      if (k >= 1) {
+        this.root.remove(r.mesh);
+        r.mat.dispose();
+        this.rings.splice(i, 1);
+      }
+    }
+
+    // Instanced crystal shards / sparks / splash droplets (1 draw call total)
     let activeShardCount = 0;
     for (let i = 0; i < MAX_SHARD_POOL; i += 1) {
       const s = this.shardSlots[i]!;
       if (!s.active) continue;
 
-      s.elapsed += dt;
-      const u = Math.min(1, s.elapsed / s.duration);
-      if (u >= 1) {
+      s.life -= dt;
+      if (s.life <= 0) {
         s.active = false;
         continue;
       }
 
-      s.velocity.y -= 17.5 * dt;
-      s.pos.addScaledVector(s.velocity, dt);
-      if (s.pos.y < 0.18 && s.velocity.y < 0) {
-        s.pos.y = 0.18;
-        s.velocity.y *= -0.42;
-        s.velocity.x *= 0.76;
-        s.velocity.z *= 0.76;
+      s.vel.y -= 14.5 * s.grav * dt;
+      const drag = Math.max(0, 1 - dt * 0.55);
+      s.vel.multiplyScalar(drag);
+      s.pos.addScaledVector(s.vel, dt);
+      if (s.grav >= 0.8 && s.pos.y < 0.04 && s.vel.y < 0) {
+        s.pos.y = 0.04;
+        s.vel.y *= -0.38;
+        s.vel.x *= 0.74;
+        s.vel.z *= 0.74;
       }
-      s.rot.x += s.spin.x * dt;
-      s.rot.y += s.spin.y * dt;
-      s.rot.z += s.spin.z * dt;
+      s.rot.addScaledVector(s.spin, dt);
 
-      const shrink = u > 0.6 ? Math.max(0.001, 1 - (u - 0.6) / 0.4) : 1;
-      const scaleVal = s.baseScale * shrink;
-      this.scratchQuat.setFromEuler(s.rot);
-      this.scratchScale.set(scaleVal, scaleVal, scaleVal);
+      const k = Math.max(0, s.life / s.max);
+      const scaleVal = s.size * Math.min(1, k * 2.5);
+      this.scratchEuler.set(s.rot.x, s.rot.y, s.rot.z);
+      this.scratchQuat.setFromEuler(this.scratchEuler);
+      this.scratchScale.setScalar(scaleVal);
       this.scratchMat4.compose(s.pos, this.scratchQuat, this.scratchScale);
       this.shardInstanced.setMatrixAt(activeShardCount, this.scratchMat4);
 
-      const colorMix = Math.min(1, u * 4.5);
-      this.scratchColor.copy(WHITE).lerp(s.baseColor, colorMix);
+      this.scratchColor.copy(s.color).multiplyScalar(0.45 + k * 0.55);
       this.shardInstanced.setColorAt(activeShardCount, this.scratchColor);
       activeShardCount += 1;
     }
@@ -601,87 +692,76 @@ export class ArenaVfx {
       if (this.shardInstanced.instanceColor) this.shardInstanced.instanceColor.needsUpdate = true;
     }
 
-    // Scan waves
+    // Holographic ECHO SCAN waves
     for (let i = this.scanWaves.length - 1; i >= 0; i -= 1) {
       const w = this.scanWaves[i]!;
       w.elapsed += dt;
-      const u = Math.min(1, w.elapsed / w.duration);
-      w.group.position.y = 0.25 + u * 1.45;
-      const scale = 1 + u * 0.48;
-      w.group.scale.set(scale, 1, scale);
-      w.frameMat.opacity = (1 - u) * 0.92;
-      w.sheetMat.opacity = (1 - u) * 0.42;
-      if (u >= 1) {
-        this.root.remove(w.group);
-        w.frameMat.dispose();
-        w.sheetMat.dispose();
-        this.scanWaves.splice(i, 1);
-      }
-    }
+      const k = Math.min(1, w.elapsed / w.duration);
+      w.plane.position.y = 1.4 * (0.5 + 0.5 * Math.sin(w.elapsed * 9.5));
+      const alpha = k < 0.78 ? 1 : 1 - (k - 0.78) / 0.22;
+      w.edgesMat.opacity = alpha;
+      w.fillMat.opacity = 0.45 * alpha;
+      w.planeMat.opacity = 0.8 * alpha;
+      w.group.scale.set(1, Math.min(1, w.elapsed * 5.2), 1);
 
-    // Synchronized comic halftone HTML popups
-    for (let i = this.popups.length - 1; i >= 0; i -= 1) {
-      const p = this.popups[i]!;
-      p.elapsed += dt;
-      const u = Math.min(1, p.elapsed / p.duration);
-      this.projected.copy(p.worldPos).project(camera);
-      const sx = (this.projected.x * 0.5 + 0.5) * width;
-      const sy = (-this.projected.y * 0.5 + 0.5) * height - Math.pow(u, 0.55) * p.rise;
-      const popScale =
-        u < 0.14
-          ? THREE.MathUtils.lerp(0.35, 1.24, u / 0.14)
-          : u < 0.26
-            ? THREE.MathUtils.lerp(1.24, 1.0, (u - 0.14) / 0.12)
-            : 1.0;
-      const opacity = u > 0.72 ? Math.max(0, 1 - (u - 0.72) / 0.28) : 1;
-      p.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%) scale(${popScale.toFixed(3)}) rotate(var(--tilt))`;
-      p.el.style.opacity = opacity.toFixed(3);
-      if (u >= 1) {
-        p.el.remove();
-        this.popups.splice(i, 1);
+      if (k >= 1) {
+        this.root.remove(w.group);
+        w.boxGeo.dispose();
+        w.edgesGeo.dispose();
+        w.edgesMat.dispose();
+        w.fillMat.dispose();
+        w.planeGeo.dispose();
+        w.planeMat.dispose();
+        this.scanWaves.splice(i, 1);
       }
     }
   }
 
   dispose(): void {
+    for (const id of this.timers) {
+      window.clearTimeout(id);
+    }
+    this.timers.clear();
     this.clearPopups();
+
+    for (const f of this.flashes) {
+      f.light.removeFromParent();
+    }
+    this.flashes.length = 0;
+
     for (const b of this.beams) {
-      (b.head.material as THREE.Material).dispose();
-      b.outerRibbon.geo.dispose();
-      b.outerRibbon.mat.dispose();
-      b.coreRibbon.geo.dispose();
-      b.coreRibbon.mat.dispose();
+      b.geo.dispose();
+      b.mat.dispose();
+      b.headMat.dispose();
     }
     this.beams.length = 0;
 
-    for (const a of this.arcs) {
-      a.outerRibbon.geo.dispose();
-      a.outerRibbon.mat.dispose();
-      a.coreRibbon.geo.dispose();
-      a.coreRibbon.mat.dispose();
-    }
-    this.arcs.length = 0;
-
     for (const p of this.pillars) {
-      p.coreMat.dispose();
-      p.auraMat.dispose();
-      p.ringMat.dispose();
+      p.outerMat.dispose();
+      p.innerMat.dispose();
     }
     this.pillars.length = 0;
 
+    for (const r of this.rings) {
+      r.mat.dispose();
+    }
+    this.rings.length = 0;
+
     for (const w of this.scanWaves) {
-      w.frameMat.dispose();
-      w.sheetMat.dispose();
+      w.boxGeo.dispose();
+      w.edgesGeo.dispose();
+      w.edgesMat.dispose();
+      w.fillMat.dispose();
+      w.planeGeo.dispose();
+      w.planeMat.dispose();
     }
     this.scanWaves.length = 0;
 
     this.shardGeo.dispose();
     this.shardMat.dispose();
     this.headGeo.dispose();
-    this.pillarCoreGeo.dispose();
-    this.pillarAuraGeo.dispose();
+    this.columnGeo.dispose();
     this.ringGeo.dispose();
-    this.scanBoxGeo.dispose();
-    this.scanSheetGeo.dispose();
+    this.root.removeFromParent();
   }
 }

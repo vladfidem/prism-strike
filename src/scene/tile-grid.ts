@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { BOARD_SIZE, type ShotMark } from '../game/engine.mjs';
 import { TILE_STEP } from './resonator-meshes';
-import type { TechSurfaceMaps } from './textures';
 
 export type TileHighlight = 'none' | 'hover' | 'valid' | 'invalid' | 'scan' | 'ricochet' | 'ghost';
 
-interface PendingRipple {
-  delay: number;
-  impulse: number;
-  flash: number;
-  color: THREE.Color;
+interface WaveRipple {
+  originRow: number;
+  originCol: number;
+  amp: number;
+  speed: number;
+  t0: number;
 }
 
 export interface TileCellState {
@@ -18,65 +18,84 @@ export interface TileCellState {
   col: number;
   baseX: number;
   baseZ: number;
-  baseColor: THREE.Color;
-  baseEmissive: THREE.Color;
   mark: ShotMark | null;
+  sunk: boolean;
   offsetY: number;
   velocityY: number;
+  waveY: number;
   targetY: number;
   flash: number;
   flashColor: THREE.Color;
   highlight: TileHighlight;
   markerGroup: THREE.Group | null;
-  pendingRipples: PendingRipple[];
 }
 
-const COLOR_CYAN = new THREE.Color(0x2ef2ff);
-const COLOR_MAGENTA = new THREE.Color(0xff2d8d);
+const COLOR_MAGENTA = new THREE.Color(0xff2bd6);
 const COLOR_GOLD = new THREE.Color(0xffd644);
-const COLOR_INVALID = new THREE.Color(0xff385c);
-const COLOR_VALID = new THREE.Color(0x36fff0);
-const COLOR_HIT = new THREE.Color(0xff2d8d);
+const COLOR_INVALID = new THREE.Color(0xff2a3a);
+const COLOR_VALID = new THREE.Color(0x7dfff0);
+const COLOR_HIT = new THREE.Color(0xff3355);
+const COLOR_SUNK = new THREE.Color(0xffb8f4);
+const COLOR_VOID = new THREE.Color(0x3d63ff);
+const COLOR_CLEARED = new THREE.Color(0x334d82);
+const COLOR_WHITE = new THREE.Color(0xffffff);
 
 const TILE_COUNT = BOARD_SIZE * BOARD_SIZE;
+const TILE_W = 0.82;
+const BEVEL = 0.055;
+const DEPTH = 0.2;
+const TOP_OFFSET = DEPTH + BEVEL;
 
-function createBeveledTileGeometry(): THREE.ExtrudeGeometry {
-  const half = 0.4;
-  const r = 0.068;
-  const shape = new THREE.Shape();
-  shape.moveTo(-half + r, -half);
-  shape.lineTo(half - r, -half);
-  shape.lineTo(half, -half + r);
-  shape.lineTo(half, half - r);
-  shape.lineTo(half - r, half);
-  shape.lineTo(-half + r, half);
-  shape.lineTo(-half, half - r);
-  shape.lineTo(-half, -half + r);
-  shape.closePath();
+function createRoundedRectShape(width: number, radius: number): THREE.Shape {
+  const h = width / 2;
+  const s = new THREE.Shape();
+  s.moveTo(-h + radius, -h);
+  s.lineTo(h - radius, -h);
+  s.quadraticCurveTo(h, -h, h, -h + radius);
+  s.lineTo(h, h - radius);
+  s.quadraticCurveTo(h, h, h - radius, h);
+  s.lineTo(-h + radius, h);
+  s.quadraticCurveTo(-h, h, -h, h - radius);
+  s.lineTo(-h, -h + radius);
+  s.quadraticCurveTo(-h, -h, -h + radius, -h);
+  return s;
+}
 
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.22,
-    bevelEnabled: true,
-    bevelThickness: 0.05,
-    bevelSize: 0.044,
-    bevelSegments: 3,
-  });
-  geo.rotateX(-Math.PI / 2);
-  geo.translate(0, -0.1, 0);
+let sharedTileGeo: THREE.ExtrudeGeometry | null = null;
+let sharedRimGeo: THREE.ShapeGeometry | null = null;
+let sharedRefCount = 0;
 
-  // Normalize top-face UVs into [0, 1] so machined panel maps align crisply on every tile
-  const uv = geo.attributes.uv as THREE.BufferAttribute | undefined;
-  const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
-  if (uv && pos) {
-    for (let i = 0; i < pos.count; i += 1) {
-      const px = pos.getX(i);
-      const pz = pos.getZ(i);
-      uv.setXY(i, px / 0.89 + 0.5, pz / 0.89 + 0.5);
-    }
-    uv.needsUpdate = true;
+function acquireTileGeometries(): { tile: THREE.ExtrudeGeometry; rim: THREE.ShapeGeometry } {
+  if (!sharedTileGeo || !sharedRimGeo) {
+    sharedTileGeo = new THREE.ExtrudeGeometry(createRoundedRectShape(TILE_W, 0.1), {
+      depth: DEPTH,
+      bevelEnabled: true,
+      bevelThickness: BEVEL,
+      bevelSize: BEVEL,
+      bevelSegments: 2,
+      curveSegments: 5,
+    });
+    sharedTileGeo.rotateX(-Math.PI / 2);
+    sharedTileGeo.translate(0, -TOP_OFFSET, 0); // Top face sits flush at y = 0
+
+    const frame = createRoundedRectShape(TILE_W - 0.016, 0.095);
+    frame.holes.push(createRoundedRectShape(TILE_W - 0.156, 0.05));
+    sharedRimGeo = new THREE.ShapeGeometry(frame, 5);
+    sharedRimGeo.rotateX(-Math.PI / 2);
+    sharedRimGeo.translate(0, 0.005, 0);
   }
-  geo.computeVertexNormals();
-  return geo;
+  sharedRefCount += 1;
+  return { tile: sharedTileGeo, rim: sharedRimGeo };
+}
+
+function releaseTileGeometries(): void {
+  sharedRefCount = Math.max(0, sharedRefCount - 1);
+  if (sharedRefCount === 0) {
+    sharedTileGeo?.dispose();
+    sharedRimGeo?.dispose();
+    sharedTileGeo = null;
+    sharedRimGeo = null;
+  }
 }
 
 export function tileLocalPosition(row: number, col: number): THREE.Vector3 {
@@ -85,78 +104,56 @@ export function tileLocalPosition(row: number, col: number): THREE.Vector3 {
 }
 
 /**
- * High-performance 10×10 beveled tile matrix rendered in a single InstancedMesh draw call
- * with per-instance HDR emissive lighting, machined micro-texture, and spring physics.
+ * Dual-InstancedMesh 10×10 beveled matrix (2 draw calls per board):
+ * - Lightweight dark metallic beveled tiles (MeshStandardMaterial, no clearcoat/bump overhead)
+ * - Unlit HDR neon rims (MeshBasicMaterial, toneMapped: false) for razor-sharp glowing borders
+ *   that breathe gently below bloom threshold at rest and flare brightly on hover/impacts.
  */
 export class TileGrid {
+  readonly group = new THREE.Group();
   readonly mesh: THREE.InstancedMesh;
+  readonly rimMesh: THREE.InstancedMesh;
   readonly cells: TileCellState[][] = [];
 
-  private readonly geo: THREE.ExtrudeGeometry;
-  private readonly mat: THREE.MeshStandardMaterial;
-  private readonly emissiveArray = new Float32Array(TILE_COUNT * 3);
-  private readonly emissiveAttr: THREE.InstancedBufferAttribute;
+  private readonly side: 'self' | 'enemy';
+  private readonly tileMat: THREE.MeshStandardMaterial;
+  private readonly rimMat: THREE.MeshBasicMaterial;
   private readonly accent: THREE.Color;
+  private readonly waves: WaveRipple[] = [];
+  private lastTime = 0;
 
   // Scratch objects to guarantee zero heap allocations inside update()
   private readonly dummyMatrix = new THREE.Matrix4();
-  private readonly scratchAlbedo = new THREE.Color();
-  private readonly scratchEmissive = new THREE.Color();
+  private readonly scratchTileColor = new THREE.Color();
+  private readonly scratchRimColor = new THREE.Color();
 
-  constructor(
-    side: 'self' | 'enemy',
-    accentHex: number,
-    techMaps: TechSurfaceMaps,
-  ) {
+  constructor(side: 'self' | 'enemy', accentHex: number) {
+    this.side = side;
     this.accent = new THREE.Color(accentHex);
-    this.geo = createBeveledTileGeometry();
-    this.emissiveAttr = new THREE.InstancedBufferAttribute(this.emissiveArray, 3);
-    this.emissiveAttr.setUsage(THREE.DynamicDrawUsage);
-    this.geo.setAttribute('aEmissive', this.emissiveAttr);
+    const { tile, rim } = acquireTileGeometries();
 
-    this.mat = new THREE.MeshStandardMaterial({
+    this.tileMat = new THREE.MeshStandardMaterial({
+      color: side === 'self' ? 0x151f40 : 0x22163b,
+      metalness: 0.78,
+      roughness: 0.28,
+      envMapIntensity: 1.15,
+      fog: false,
+    });
+    this.rimMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
-      metalness: 0.72,
-      roughness: 0.34,
-      roughnessMap: techMaps.roughnessMap,
-      bumpMap: techMaps.bumpMap,
-      bumpScale: 0.016,
-      envMapIntensity: 1.28,
-      emissive: 0x000000,
-      emissiveIntensity: 1.0,
+      toneMapped: false,
+      fog: false,
     });
 
-    this.mat.onBeforeCompile = (shader) => {
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          attribute vec3 aEmissive;
-          varying vec3 vInstanceEmissive;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          vInstanceEmissive = aEmissive;`,
-        );
-
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          varying vec3 vInstanceEmissive;`,
-        )
-        .replace(
-          '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-          totalEmissiveRadiance += vInstanceEmissive;`,
-        );
-    };
-    this.mat.customProgramCacheKey = () => 'prism-instanced-tile-v1';
-
-    this.mesh = new THREE.InstancedMesh(this.geo, this.mat, TILE_COUNT);
+    this.mesh = new THREE.InstancedMesh(tile, this.tileMat, TILE_COUNT);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
+
+    this.rimMesh = new THREE.InstancedMesh(rim, this.rimMat, TILE_COUNT);
+    this.rimMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.rimMesh.frustumCulled = false;
+
+    this.group.add(this.mesh, this.rimMesh);
 
     const halfGrid = 4.5 * TILE_STEP;
     for (let row = 0; row < BOARD_SIZE; row += 1) {
@@ -165,18 +162,12 @@ export class TileGrid {
         const index = row * BOARD_SIZE + col;
         const baseX = col * TILE_STEP - halfGrid;
         const baseZ = row * TILE_STEP - halfGrid;
-        const checker = (row + col) % 2 === 0;
-        const baseColor = new THREE.Color(
-          side === 'self' ? (checker ? 0x13264a : 0x0e1c38) : checker ? 0x2b1945 : 0x211336,
-        );
-        const baseEmissive = new THREE.Color(side === 'self' ? 0x07263a : 0x3f0f2e);
 
         this.dummyMatrix.makeTranslation(baseX, 0, baseZ);
         this.mesh.setMatrixAt(index, this.dummyMatrix);
-        this.mesh.setColorAt(index, baseColor);
-        this.emissiveArray[index * 3] = baseEmissive.r * 0.6;
-        this.emissiveArray[index * 3 + 1] = baseEmissive.g * 0.6;
-        this.emissiveArray[index * 3 + 2] = baseEmissive.b * 0.6;
+        this.rimMesh.setMatrixAt(index, this.dummyMatrix);
+        this.mesh.setColorAt(index, COLOR_WHITE);
+        this.rimMesh.setColorAt(index, this.accent);
 
         rowCells.push({
           index,
@@ -184,29 +175,35 @@ export class TileGrid {
           col,
           baseX,
           baseZ,
-          baseColor,
-          baseEmissive,
           mark: null,
+          sunk: false,
           offsetY: 0,
           velocityY: 0,
+          waveY: 0,
           targetY: 0,
           flash: 0,
           flashColor: new THREE.Color(accentHex),
           highlight: 'none',
           markerGroup: null,
-          pendingRipples: [],
         });
       }
       this.cells.push(rowCells);
     }
 
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.rimMesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    this.emissiveAttr.needsUpdate = true;
+    if (this.rimMesh.instanceColor) this.rimMesh.instanceColor.needsUpdate = true;
   }
 
   getCell(row: number, col: number): TileCellState | undefined {
     return this.cells[row]?.[col];
+  }
+
+  heightAt(row: number, col: number): number {
+    const cell = this.cells[row]?.[col];
+    if (!cell) return 0;
+    return cell.offsetY + cell.waveY;
   }
 
   clearHighlights(): void {
@@ -217,19 +214,22 @@ export class TileGrid {
     }
   }
 
+  /** Continuous trampoline radial shockwave across neighboring tiles. */
   applyWaveImpulse(originRow: number, originCol: number, strength: number, radius: number, colorHex: number): void {
-    const color = new THREE.Color(colorHex);
+    const amp = -Math.min(1.15, Math.max(0.14, strength * 0.1));
+    const speed = Math.max(7.5, Math.min(11.5, 6.5 + radius * 1.1));
+    this.waves.push({ originRow, originCol, amp, speed, t0: this.lastTime });
+    if (this.waves.length > 8) this.waves.shift();
+
+    // Immediate luminous flash around epicenter
     for (let row = 0; row < BOARD_SIZE; row += 1) {
       for (let col = 0; col < BOARD_SIZE; col += 1) {
         const dist = Math.hypot(row - originRow, col - originCol);
-        if (dist > radius) continue;
-        const falloff = 1 - dist / (radius + 0.35);
-        this.cells[row]![col]!.pendingRipples.push({
-          delay: dist * 0.045,
-          impulse: -strength * falloff,
-          flash: Math.min(1.3, falloff * 1.15),
-          color,
-        });
+        if (dist > radius * 0.72) continue;
+        const falloff = 1 - dist / (radius * 0.72 + 0.25);
+        const cell = this.cells[row]![col]!;
+        cell.flash = Math.max(cell.flash, Math.min(2.2, falloff * (strength > 7 ? 2.1 : 1.35)));
+        cell.flashColor.setHex(colorHex);
       }
     }
   }
@@ -239,7 +239,7 @@ export class TileGrid {
     if (!cell) return;
     cell.velocityY += velocity;
     if (colorHex !== undefined) {
-      cell.flash = Math.max(cell.flash, 0.75);
+      cell.flash = Math.max(cell.flash, 0.9);
       cell.flashColor.setHex(colorHex);
     }
   }
@@ -252,123 +252,152 @@ export class TileGrid {
     ghostRow: number,
     ghostCol: number,
   ): void {
-    const breathScale = reducedMotion ? 0.15 : 1;
+    this.lastTime = time;
     const matElements = this.dummyMatrix.elements;
-    const eArr = this.emissiveArray;
-
-    // Reset scratch translation matrix once
     this.dummyMatrix.identity();
+
+    // Prune expired trampoline waves
+    for (let i = this.waves.length - 1; i >= 0; i -= 1) {
+      if (time - this.waves[i]!.t0 >= 2.4) {
+        this.waves.splice(i, 1);
+      }
+    }
+
+    // Subtle dimming when the other board has active focus, without losing clarity
+    const dimFactor = 0.8 + activeTurnBoost * 0.2;
+    const breathScale = reducedMotion ? 0.15 : 1;
 
     for (let row = 0; row < BOARD_SIZE; row += 1) {
       const rowCells = this.cells[row]!;
       for (let col = 0; col < BOARD_SIZE; col += 1) {
         const cell = rowCells[col]!;
 
-        for (let i = cell.pendingRipples.length - 1; i >= 0; i -= 1) {
-          const r = cell.pendingRipples[i]!;
-          r.delay -= dt;
-          if (r.delay <= 0) {
-            cell.velocityY += r.impulse;
-            cell.flash = Math.max(cell.flash, r.flash);
-            cell.flashColor.copy(r.color);
-            cell.pendingRipples.splice(i, 1);
+        // Sum active continuous shockwaves
+        let waveY = 0;
+        if (!reducedMotion && this.waves.length > 0) {
+          for (let wIdx = 0; wIdx < this.waves.length; wIdx += 1) {
+            const w = this.waves[wIdx]!;
+            const age = time - w.t0;
+            const front = age * w.speed;
+            const dx = col - w.originCol;
+            const dy = row - w.originRow;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist > front) continue;
+            const behind = front - dist;
+            const env = Math.exp(-age * 2.25);
+            waveY += (w.amp * env * Math.sin(behind * 1.9) * Math.exp(-behind * 0.38)) / (1 + dist * 0.24);
           }
         }
+        cell.waveY = waveY;
 
         const isGhost = ghostRow === row && ghostCol === col;
         let desiredY = cell.targetY;
-        const wave = Math.sin(time * 1.9 - (row + col) * 0.42);
-        if (cell.mark === null) {
-          desiredY += wave * 0.022 * breathScale;
-        }
+        const breath = 0.5 + 0.5 * Math.sin(time * 1.7 - (row + col) * 0.48);
 
-        if (cell.highlight === 'hover') desiredY += 0.155;
-        else if (cell.highlight === 'valid') desiredY += 0.18;
+        if (cell.highlight === 'hover') desiredY += 0.14;
+        else if (cell.highlight === 'valid') desiredY += 0.17;
         else if (cell.highlight === 'invalid') desiredY += 0.11;
-        else if (cell.highlight === 'scan') desiredY += 0.15;
+        else if (cell.highlight === 'scan') desiredY += 0.14;
         else if (cell.highlight === 'ricochet') desiredY += 0.09;
         else if (isGhost) desiredY += 0.11;
 
-        const stiffness = 195;
-        const damping = 12.5;
+        const stiffness = 210;
+        const damping = 14.5;
         const accel = (desiredY - cell.offsetY) * stiffness - cell.velocityY * damping;
         cell.velocityY += accel * dt;
         cell.offsetY += cell.velocityY * dt;
 
-        // Fast direct translation matrix update
+        const yPos = cell.offsetY + waveY;
         matElements[12] = cell.baseX;
-        matElements[13] = cell.offsetY;
+        matElements[13] = yPos;
         matElements[14] = cell.baseZ;
         this.mesh.setMatrixAt(cell.index, this.dummyMatrix);
+        this.rimMesh.setMatrixAt(cell.index, this.dummyMatrix);
 
         if (cell.markerGroup) {
-          cell.markerGroup.position.y = cell.offsetY + (cell.mark === 'hit' ? 0.22 : 0.21);
-          if (cell.mark === 'hit') {
-            const ember = cell.markerGroup.children[1];
-            if (ember) {
-              ember.rotation.y = time * 3.2 + row;
-              ember.position.y = 0.15 + Math.sin(time * 5 + col) * 0.04;
-            }
-          }
+          const lift = (cell.markerGroup.userData.lift as number | undefined) ?? 0.02;
+          cell.markerGroup.position.y = yPos + lift;
         }
 
-        const waveGlow = (wave * 0.5 + 0.5) * 0.24 + activeTurnBoost * 0.2;
-        this.scratchAlbedo.copy(cell.baseColor);
-        this.scratchEmissive.copy(cell.baseEmissive);
-        let emissiveIntensity = 0.56 + waveGlow;
-
-        if (cell.mark === 'miss') {
-          this.scratchAlbedo.multiplyScalar(0.55);
-          emissiveIntensity = 0.18;
-        } else if (cell.mark === 'cleared') {
-          this.scratchAlbedo.multiplyScalar(0.72);
-          emissiveIntensity = 0.24;
+        // Luminance-balanced HDR rim glow: cyan & magenta tiles share the same delicate neon bloom feel
+        const idleLumComp = this.side === 'enemy' ? 1.85 : 1.0;
+        let rimIntensity: number;
+        if (cell.sunk) {
+          this.scratchRimColor.copy(COLOR_SUNK);
+          rimIntensity = 1.15 + breath * 0.28 * breathScale;
         } else if (cell.mark === 'hit') {
-          this.scratchEmissive.copy(COLOR_HIT);
-          emissiveIntensity = 0.78 + Math.sin(time * 6 + row * 1.3) * 0.18;
+          this.scratchRimColor.copy(COLOR_HIT);
+          rimIntensity = 1.95 + Math.sin(time * 21 + cell.index * 1.7) * 0.36 * breathScale;
+        } else if (cell.mark === 'miss') {
+          this.scratchRimColor.copy(COLOR_VOID);
+          rimIntensity = 0.62 + breath * 0.18 * breathScale;
+        } else if (cell.mark === 'cleared') {
+          this.scratchRimColor.copy(COLOR_CLEARED);
+          rimIntensity = 0.42 + breath * 0.12 * breathScale;
+        } else {
+          this.scratchRimColor.copy(this.accent);
+          rimIntensity = (0.74 + breath * 0.36 * breathScale) * idleLumComp;
         }
 
         if (cell.highlight === 'hover') {
-          this.scratchEmissive.copy(this.accent).lerp(COLOR_GOLD, 0.38);
-          emissiveIntensity = 1.42;
+          this.scratchRimColor.copy(this.accent).lerp(COLOR_WHITE, 0.25);
+          rimIntensity = 2.05;
         } else if (cell.highlight === 'valid') {
-          this.scratchEmissive.copy(COLOR_VALID);
-          emissiveIntensity = 1.32;
+          this.scratchRimColor.copy(COLOR_VALID);
+          rimIntensity = 2.25;
         } else if (cell.highlight === 'invalid') {
-          this.scratchEmissive.copy(COLOR_INVALID);
-          emissiveIntensity = 1.38;
+          this.scratchRimColor.copy(COLOR_INVALID);
+          rimIntensity = 2.4;
         } else if (cell.highlight === 'scan') {
-          this.scratchEmissive.copy(COLOR_CYAN).lerp(COLOR_GOLD, 0.45);
-          emissiveIntensity = 1.24;
+          this.scratchRimColor.copy(COLOR_VALID);
+          rimIntensity = 1.9;
         } else if (cell.highlight === 'ricochet') {
-          this.scratchEmissive.copy(COLOR_GOLD);
-          emissiveIntensity = 0.96 + Math.sin(time * 12) * 0.26;
+          this.scratchRimColor.copy(COLOR_GOLD);
+          rimIntensity = 1.5 + Math.sin(time * 12) * 0.3 * breathScale;
         } else if (isGhost) {
-          this.scratchEmissive.copy(COLOR_MAGENTA);
-          emissiveIntensity = 1.22;
+          this.scratchRimColor.copy(COLOR_MAGENTA);
+          rimIntensity = 1.85;
         }
 
-        if (cell.flash > 0.005) {
-          cell.flash = Math.max(0, cell.flash - dt * 2.5);
-          this.scratchEmissive.lerp(cell.flashColor, Math.min(1, cell.flash));
-          emissiveIntensity += cell.flash * 1.75;
+        if (cell.flash > 0.008) {
+          cell.flash *= Math.exp(-dt * 5.2);
+          this.scratchRimColor.lerp(cell.flashColor, Math.min(0.85, cell.flash * 0.7));
+          this.scratchRimColor.lerp(COLOR_WHITE, Math.min(0.6, cell.flash * 0.35));
+          rimIntensity += cell.flash * 2.2;
+        } else {
+          cell.flash = 0;
         }
 
-        this.mesh.setColorAt(cell.index, this.scratchAlbedo);
-        const i3 = cell.index * 3;
-        eArr[i3] = this.scratchEmissive.r * emissiveIntensity;
-        eArr[i3 + 1] = this.scratchEmissive.g * emissiveIntensity;
-        eArr[i3 + 2] = this.scratchEmissive.b * emissiveIntensity;
+        this.scratchRimColor.multiplyScalar(rimIntensity * dimFactor);
+        this.rimMesh.setColorAt(cell.index, this.scratchRimColor);
+
+        // Tile body tint (subtle checker depth + state shading)
+        const checker = (row + col) % 2 === 0 ? 1.0 : 0.86;
+        if (cell.sunk) {
+          this.scratchTileColor.setRGB(1.15, 0.68, 1.28);
+        } else if (cell.mark === 'hit') {
+          this.scratchTileColor.setRGB(1.55, 0.44, 0.56);
+        } else if (cell.mark === 'miss') {
+          this.scratchTileColor.setRGB(0.36, 0.42, 0.74);
+        } else if (cell.mark === 'cleared') {
+          this.scratchTileColor.setRGB(0.5, 0.56, 0.72);
+        } else {
+          this.scratchTileColor.setRGB(checker, checker, checker);
+        }
+        this.scratchTileColor.multiplyScalar(dimFactor);
+        this.mesh.setColorAt(cell.index, this.scratchTileColor);
       }
     }
 
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.rimMesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    this.emissiveAttr.needsUpdate = true;
+    if (this.rimMesh.instanceColor) this.rimMesh.instanceColor.needsUpdate = true;
   }
 
   dispose(): void {
-    this.geo.dispose();
-    this.mat.dispose();
+    this.tileMat.dispose();
+    this.rimMat.dispose();
+    releaseTileGeometries();
   }
 }

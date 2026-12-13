@@ -147,11 +147,134 @@ export function createLanHub(options = {}) {
     heartbeatInterval.unref();
   }
 
-  wss.on('connection', (ws) => {
+  const handleCreate = (ws, overdriveEnabled) => {
+    leaveRoomImmediate(ws);
+    const code = generateRoomCode(rooms);
+    const token = generateSessionToken();
+    const room = {
+      code,
+      sockets: [ws, null],
+      tokens: [token, null],
+      disconnectTimers: [null, null],
+      rematch: [false, false],
+      match: createMatchState({ mode: 'lan', overdriveEnabled: Boolean(overdriveEnabled), quickBattle: false }),
+    };
+    rooms.set(code, room);
+    metaBySocket.set(ws, { code, playerIndex: 0 });
+    sendJson(ws, {
+      type: 'room_created',
+      code,
+      playerIndex: 0,
+      sessionToken: token,
+      overdriveEnabled: Boolean(overdriveEnabled),
+      connectedCount: 1,
+    });
+  };
+
+  const handleJoin = (ws, rawCode) => {
+    leaveRoomImmediate(ws);
+    const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
+    const room = rooms.get(code);
+    if (!room) {
+      sendJson(ws, { type: 'error', reason: 'room-not-found' });
+      return;
+    }
+    // Prefer a fully open slot; if none, allow a player to take over a disconnected slot
+    // immediately while the remaining player is still waiting in the room.
+    const openSlot =
+      room.sockets[1] === null && room.tokens[1] === null
+        ? 1
+        : room.sockets[0] === null && room.tokens[0] === null
+          ? 0
+          : room.sockets[1] === null
+            ? 1
+            : room.sockets[0] === null
+              ? 0
+              : -1;
+    if (openSlot === -1) {
+      sendJson(ws, { type: 'error', reason: 'room-full' });
+      return;
+    }
+    const token = generateSessionToken();
+    clearDisconnectTimer(room, openSlot);
+    room.sockets[openSlot] = ws;
+    room.tokens[openSlot] = token;
+    room.rematch = [false, false];
+    metaBySocket.set(ws, { code, playerIndex: openSlot });
+    sendJson(ws, {
+      type: 'room_joined',
+      code,
+      playerIndex: openSlot,
+      sessionToken: token,
+      overdriveEnabled: room.match.config.overdriveEnabled,
+      connectedCount: room.sockets.filter(Boolean).length,
+    });
+    const peer = room.sockets[openSlot === 0 ? 1 : 0];
+    sendJson(peer, { type: 'peer_joined', code, connectedCount: room.sockets.filter(Boolean).length });
+    broadcastState(room);
+  };
+
+  const handleResume = (ws, rawCode, rawToken) => {
+    leaveRoomImmediate(ws);
+    const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
+    const sessionToken = typeof rawToken === 'string' ? rawToken : '';
+    const room = rooms.get(code);
+    if (!room) {
+      sendJson(ws, { type: 'error', reason: 'room-not-found' });
+      return;
+    }
+    const slot = room.tokens.findIndex((t) => t !== null && t === sessionToken);
+    if (slot === -1) {
+      sendJson(ws, { type: 'error', reason: 'resume-failed' });
+      return;
+    }
+    clearDisconnectTimer(room, slot);
+    const prevSock = room.sockets[slot];
+    if (prevSock && prevSock !== ws) {
+      metaBySocket.delete(prevSock);
+      prevSock.terminate();
+    }
+    room.sockets[slot] = ws;
+    metaBySocket.set(ws, { code, playerIndex: slot });
+    const connectedCount = room.sockets.filter(Boolean).length;
+    sendJson(ws, {
+      type: 'room_resumed',
+      code,
+      playerIndex: slot,
+      sessionToken,
+      overdriveEnabled: room.match.config.overdriveEnabled,
+      connectedCount,
+    });
+    const peer = room.sockets[slot === 0 ? 1 : 0];
+    if (peer) {
+      sendJson(peer, { type: 'peer_reconnected', code, connectedCount });
+    }
+    sendJson(ws, {
+      type: 'state',
+      code: room.code,
+      connectedCount,
+      state: toClientView(room.match, slot),
+    });
+  };
+
+  wss.on('connection', (ws, req) => {
     ws._prismAlive = true;
     ws.on('pong', () => {
       ws._prismAlive = true;
     });
+
+    // Support URL query handshake (/ws?action=create|join|resume) for parity with Cloudflare Durable Objects
+    if (req?.url) {
+      const params = new URL(req.url, 'http://localhost').searchParams;
+      const action = params.get('action');
+      if (action === 'create') {
+        handleCreate(ws, params.get('overdrive') === '1');
+      } else if (action === 'join') {
+        handleJoin(ws, params.get('code') ?? '');
+      } else if (action === 'resume') {
+        handleResume(ws, params.get('code') ?? '', params.get('token') ?? '');
+      }
+    }
 
     ws.on('message', (raw) => {
       ws._prismAlive = true;
@@ -171,110 +294,17 @@ export function createLanHub(options = {}) {
       }
 
       if (msg.type === 'create') {
-        leaveRoomImmediate(ws);
-        const code = generateRoomCode(rooms);
-        const token = generateSessionToken();
-        const overdriveEnabled = Boolean(msg.overdriveEnabled);
-        const room = {
-          code,
-          sockets: [ws, null],
-          tokens: [token, null],
-          disconnectTimers: [null, null],
-          rematch: [false, false],
-          match: createMatchState({ mode: 'lan', overdriveEnabled, quickBattle: false }),
-        };
-        rooms.set(code, room);
-        metaBySocket.set(ws, { code, playerIndex: 0 });
-        sendJson(ws, {
-          type: 'room_created',
-          code,
-          playerIndex: 0,
-          sessionToken: token,
-          overdriveEnabled,
-          connectedCount: 1,
-        });
+        handleCreate(ws, Boolean(msg.overdriveEnabled));
         return;
       }
 
       if (msg.type === 'join') {
-        leaveRoomImmediate(ws);
-        const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
-        const room = rooms.get(code);
-        if (!room) {
-          sendJson(ws, { type: 'error', reason: 'room-not-found' });
-          return;
-        }
-        const openSlot =
-          room.sockets[1] === null && room.tokens[1] === null
-            ? 1
-            : room.sockets[0] === null && room.tokens[0] === null
-              ? 0
-              : -1;
-        if (openSlot === -1) {
-          sendJson(ws, { type: 'error', reason: 'room-full' });
-          return;
-        }
-        const token = generateSessionToken();
-        clearDisconnectTimer(room, openSlot);
-        room.sockets[openSlot] = ws;
-        room.tokens[openSlot] = token;
-        room.rematch = [false, false];
-        metaBySocket.set(ws, { code, playerIndex: openSlot });
-        sendJson(ws, {
-          type: 'room_joined',
-          code,
-          playerIndex: openSlot,
-          sessionToken: token,
-          overdriveEnabled: room.match.config.overdriveEnabled,
-          connectedCount: room.sockets.filter(Boolean).length,
-        });
-        const peer = room.sockets[openSlot === 0 ? 1 : 0];
-        sendJson(peer, { type: 'peer_joined', code, connectedCount: room.sockets.filter(Boolean).length });
-        broadcastState(room);
+        handleJoin(ws, msg.code);
         return;
       }
 
       if (msg.type === 'resume') {
-        leaveRoomImmediate(ws);
-        const code = typeof msg.code === 'string' ? msg.code.trim().toUpperCase() : '';
-        const sessionToken = typeof msg.sessionToken === 'string' ? msg.sessionToken : '';
-        const room = rooms.get(code);
-        if (!room) {
-          sendJson(ws, { type: 'error', reason: 'room-not-found' });
-          return;
-        }
-        const slot = room.tokens.findIndex((t) => t !== null && t === sessionToken);
-        if (slot === -1) {
-          sendJson(ws, { type: 'error', reason: 'resume-failed' });
-          return;
-        }
-        clearDisconnectTimer(room, slot);
-        const prevSock = room.sockets[slot];
-        if (prevSock && prevSock !== ws) {
-          metaBySocket.delete(prevSock);
-          prevSock.terminate();
-        }
-        room.sockets[slot] = ws;
-        metaBySocket.set(ws, { code, playerIndex: slot });
-        const connectedCount = room.sockets.filter(Boolean).length;
-        sendJson(ws, {
-          type: 'room_resumed',
-          code,
-          playerIndex: slot,
-          sessionToken,
-          overdriveEnabled: room.match.config.overdriveEnabled,
-          connectedCount,
-        });
-        const peer = room.sockets[slot === 0 ? 1 : 0];
-        if (peer) {
-          sendJson(peer, { type: 'peer_reconnected', code, connectedCount });
-        }
-        sendJson(ws, {
-          type: 'state',
-          code: room.code,
-          connectedCount,
-          state: toClientView(room.match, slot),
-        });
+        handleResume(ws, msg.code, msg.sessionToken);
         return;
       }
 

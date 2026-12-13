@@ -84,4 +84,47 @@ describe('CameraRig turn focus, zoom, and viewport resilience', () => {
     expect(Number.isFinite(rig.posCurrent.y)).toBe(true);
     expect(Number.isFinite(rig.posCurrent.z)).toBe(true);
   });
+
+  it('positions the 3D placement tray beside self board on desktop and above self board on portrait, with level desktop boards', () => {
+    const desktopRig = new CameraRig(1280, 800);
+    desktopRig.setFocusMode('placement');
+    const selfD = new THREE.Vector3();
+    const enemyD = new THREE.Vector3();
+    const trayD = new THREE.Vector3();
+    desktopRig.getBoardTargets(selfD, enemyD);
+    desktopRig.getTrayTarget(trayD);
+    expect(trayD.x).toBeGreaterThan(selfD.x + 8);
+    expect(selfD.y).toBe(enemyD.y);
+    expect(selfD.z).toBe(enemyD.z);
+    expect(trayD.z).toBe(selfD.z);
+
+    // Portrait placement: self board sits at the bottom (+Z) for thumb reach, tray sits above (-Z)
+    const portraitRig = new CameraRig(390, 844);
+    portraitRig.setFocusMode('placement');
+    const selfP = new THREE.Vector3();
+    const enemyP = new THREE.Vector3();
+    const trayP = new THREE.Vector3();
+    portraitRig.getBoardTargets(selfP, enemyP);
+    portraitRig.getTrayTarget(trayP);
+    expect(selfP.z).toBeGreaterThan(trayP.z + 8);
+  });
+
+  it('switches cleanly between angled 3D perspective and vertical top-down view', () => {
+    const rig = new CameraRig(1280, 800);
+    rig.setFocusMode('battle');
+    rig.setTurnFocus('neutral');
+
+    rig.setViewMode('perspective');
+    rig.snapToDesired();
+    const perspY = rig.posCurrent.y;
+    const perspDz = Math.abs(rig.posCurrent.z - rig.lookCurrent.z);
+    expect(perspDz).toBeGreaterThan(15);
+
+    expect(rig.toggleViewMode()).toBe('topdown');
+    rig.snapToDesired();
+    const topDz = Math.abs(rig.posCurrent.z - rig.lookCurrent.z);
+    expect(rig.posCurrent.y).toBeGreaterThan(perspY);
+    expect(topDz).toBeLessThan(1.0);
+    expect(rig.toggleViewMode()).toBe('perspective');
+  });
 });

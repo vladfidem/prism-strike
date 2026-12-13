@@ -125,6 +125,7 @@ export class BattleDirector {
       shatteredResonator: impact.resonator,
       popupText: popup.text,
       popupTone: popup.tone,
+      combo: impact.combo,
     });
     if (impact.outcome === 'miss') {
       this.sound.playMiss();
@@ -188,11 +189,13 @@ export class BattleDirector {
         if (secondary) {
           this.scheduleTimer(() => {
             if (!this.cb.isActiveSession()) return;
+            const t = DICTIONARIES[this.cb.getLocale()];
             this.sound.playRicochetBounce();
             this.arena.launchRicochet({
               targetSide,
               from: { row: primary.row, col: primary.col },
               to: { row: secondary.row, col: secondary.col },
+              popupText: t.popupRicochet,
               onImpact: () => {
                 if (!this.cb.isActiveSession()) return;
                 this.triggerImpactFeedback(targetSide, secondary);

@@ -1,3 +1,4 @@
+import type { BotDifficulty } from '../game/ai';
 import {
   OVERDRIVE_MAX,
   RESONATOR_CATALOG,
@@ -26,6 +27,15 @@ function soundIconSvg(muted: boolean): string {
     return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
   }
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>`;
+}
+
+function cameraViewIconSvg(topdown: boolean): string {
+  if (topdown) {
+    // Crisp flat 2D top-down grid icon
+    return `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><line x1="3.5" y1="12" x2="20.5" y2="12"/><line x1="12" y1="3.5" x2="12" y2="20.5"/></svg>`;
+  }
+  // Angled 3D isometric plane icon
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 3.5 21 8.5 12 13.5 3 8.5 12 3.5"/><polyline points="3 13.5 12 18.5 21 13.5"/></svg>`;
 }
 
 function renderFleetPips(status: FleetStatusEntry[]): string {
@@ -106,6 +116,13 @@ function renderSettingsPopover(snap: HudSnapshot, t: Dictionary): string {
         </div>
       </div>
       <div class="settings-row">
+        <span class="settings-row__label">${escapeHtml(t.cameraViewLabel)}</span>
+        <div class="seg-group">
+          <button type="button" class="seg-btn ${snap.cameraViewMode === 'perspective' ? 'is-active' : ''}" data-set-camera-view="perspective">${escapeHtml(t.cameraView3D)}</button>
+          <button type="button" class="seg-btn ${snap.cameraViewMode === 'topdown' ? 'is-active' : ''}" data-set-camera-view="topdown">${escapeHtml(t.cameraViewTop)}</button>
+        </div>
+      </div>
+      <div class="settings-row">
         <span class="settings-row__label">${escapeHtml(t.soundLabel)}</span>
         <button type="button" class="seg-btn seg-btn--wide ${snap.muted ? '' : 'is-active'}" data-action="toggle-mute">
           ${soundIconSvg(snap.muted)}
@@ -119,12 +136,28 @@ function renderSettingsPopover(snap: HudSnapshot, t: Dictionary): string {
 export function renderUtilities(
   snap: HudSnapshot,
   t: Dictionary,
-  options: { includeLeave: boolean; includeZoomInline: boolean; showDirectLang?: boolean },
+  options: { includeLeave: boolean; includeZoomInline: boolean; showDirectLang?: boolean; includeViewToggle?: boolean },
 ): string {
+  const isTopDown = snap.cameraViewMode === 'topdown';
   return `
     <div class="utility-bar hud-interactive">
       ${options.includeZoomInline ? renderZoomControls(snap.zoom, t, 'zoom-bar--inline') : ''}
       <div class="utility-actions">
+        ${
+          options.includeViewToggle
+            ? `<button
+                type="button"
+                class="icon-btn view-pill ${isTopDown ? 'is-open' : ''}"
+                data-action="toggle-camera-view"
+                aria-pressed="${isTopDown ? 'true' : 'false'}"
+                aria-label="${escapeHtml(t.cameraViewToggleAria)}"
+                title="${escapeHtml(t.cameraViewToggleAria)}"
+              >
+                ${cameraViewIconSvg(isTopDown)}
+                <span>${escapeHtml(isTopDown ? t.cameraViewTop : t.cameraView3D)}</span>
+              </button>`
+            : ''
+        }
         ${
           options.showDirectLang
             ? `<button
@@ -159,14 +192,85 @@ export function renderUtilities(
   `;
 }
 
+function renderPeerLeftOpenRoomOverlay(snap: HudSnapshot, t: Dictionary): string {
+  if (!snap.peerLeftOpenRoom) return '';
+  return `
+    <div class="curtain-overlay hud-interactive">
+      <div class="curtain-card">
+        <h2>${escapeHtml(t.opponentLeftRoomTitle)}</h2>
+        <p>${escapeHtml(t.opponentLeftRoomHint)}</p>
+        ${
+          snap.roomCode
+            ? `<div class="room-code-display room-code-display--compact">
+                <span>${escapeHtml(t.roomCodeLabel)}</span>
+                <span class="room-code-display__value">${escapeHtml(snap.roomCode)}</span>
+              </div>`
+            : ''
+        }
+        <div class="card-actions">
+          ${
+            snap.roomCode
+              ? `<button type="button" class="btn btn--primary" data-action="copy-invite">
+                  ${escapeHtml(snap.copiedLink ? t.copied : t.copyLink)}
+                </button>`
+              : ''
+          }
+          <button type="button" class="btn" data-action="leave">${escapeHtml(t.lobbyAction)}</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderLeaveConfirmModal(snap: HudSnapshot, t: Dictionary): string {
+  if (!snap.leaveConfirmOpen) return '';
+  const title = snap.mode === 'lan' ? t.leaveConfirmLanTitle : t.leaveConfirmTitle;
+  return `
+    <div class="modal-backdrop hud-interactive" data-backdrop-cancel="1" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+      <div class="modal-card">
+        <h3>${escapeHtml(title)}</h3>
+        <p>${escapeHtml(t.leaveConfirmBody)}</p>
+        <div class="card-actions">
+          <button type="button" class="btn btn--magenta" data-action="confirm-leave">${escapeHtml(t.leaveConfirmYes)}</button>
+          <button type="button" class="btn btn--primary" data-action="cancel-leave">${escapeHtml(t.leaveConfirmNo)}</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderShutterBars(): string {
+  return `<div class="curtain-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>`;
+}
+
 export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
+  const levels: BotDifficulty[] = ['cadet', 'operator', 'architect'];
   return `
     <p class="brand-tagline">${escapeHtml(t.tagline)}</p>
     <div class="mode-list">
-      <button type="button" class="mode-btn" data-action="start-ai">
-        <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
-        <span class="mode-btn__hint">${escapeHtml(t.modeAiHint)}</span>
-      </button>
+      <div class="bot-mode-group">
+        <button type="button" class="mode-btn" data-action="start-ai">
+          <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
+          <span class="mode-btn__hint">${escapeHtml(t.botDifficultyBlurb[snap.botDifficulty])}</span>
+        </button>
+        <div class="bot-level-bar" role="radiogroup" aria-label="${escapeHtml(t.botDifficultyLabel)}">
+          ${levels
+            .map(
+              (lvl) => `
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked="${snap.botDifficulty === lvl ? 'true' : 'false'}"
+                  class="bot-level-btn ${snap.botDifficulty === lvl ? 'is-active' : ''}"
+                  data-set-bot-difficulty="${lvl}"
+                >
+                  ${escapeHtml(t.botDifficultyName[lvl])}
+                </button>
+              `,
+            )
+            .join('')}
+        </div>
+      </div>
       <button type="button" class="mode-btn mode-btn--hotseat" data-action="start-hotseat">
         <span class="mode-btn__title">${escapeHtml(t.modeHotseat)}</span>
         <span class="mode-btn__hint">${escapeHtml(t.modeHotseatHint)}</span>
@@ -286,7 +390,7 @@ export function renderPlacementScreen(snap: HudSnapshot, t: Dictionary): string 
         ${snap.peerReconnecting ? `<div class="reconnect-chip">${escapeHtml(t.peerReconnectingNotice)}</div>` : ''}
       </div>
       <div class="top-right-group">
-        ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: true })}
+        ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: true, includeViewToggle: true })}
       </div>
     </header>
     <section class="bottom-dock hud-interactive">
@@ -308,6 +412,8 @@ export function renderPlacementScreen(snap: HudSnapshot, t: Dictionary): string 
         </button>
       </div>
     </section>
+    ${renderPeerLeftOpenRoomOverlay(snap, t)}
+    ${renderLeaveConfirmModal(snap, t)}
   `;
 }
 
@@ -316,7 +422,8 @@ export function renderHandoffScreen(snap: HudSnapshot, t: Dictionary): string {
     <header class="top-bar top-bar--lobby">
       ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: false })}
     </header>
-    <div class="curtain-overlay hud-interactive">
+    <div class="curtain-overlay curtain-overlay--shutter hud-interactive">
+      ${renderShutterBars()}
       <div class="curtain-card">
         <h2>${escapeHtml(t.handoffTitle(snap.handoffTargetLabel))}</h2>
         <p>${escapeHtml(t.handoffPlacementBody)}</p>
@@ -325,6 +432,7 @@ export function renderHandoffScreen(snap: HudSnapshot, t: Dictionary): string {
         </button>
       </div>
     </div>
+    ${renderLeaveConfirmModal(snap, t)}
   `;
 }
 
@@ -337,7 +445,9 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
   const odReady = isMyTurn && odCharge >= OVERDRIVE_MAX;
 
   let overlayHtml = '';
-  if (snap.peerDisconnected) {
+  if (snap.peerLeftOpenRoom) {
+    overlayHtml = renderPeerLeftOpenRoomOverlay(snap, t);
+  } else if (snap.peerDisconnected) {
     overlayHtml = `
       <div class="curtain-overlay hud-interactive">
         <div class="curtain-card">
@@ -350,7 +460,8 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
     `;
   } else if (snap.shieldTargetLabel) {
     overlayHtml = `
-      <div class="curtain-overlay curtain-overlay--shield hud-interactive" data-shield-key="${snap.shieldKey}">
+      <div class="curtain-overlay curtain-overlay--shield curtain-overlay--shutter hud-interactive" data-shield-key="${snap.shieldKey}">
+        ${renderShutterBars()}
         <div class="curtain-card">
           <h2>${escapeHtml(t.shieldTitle(snap.shieldTargetLabel))}</h2>
           <div class="shield-progress"><div class="shield-progress__bar"></div></div>
@@ -460,7 +571,7 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
               </div>`
             : ''
         }
-        ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: snap.screen === 'battle' })}
+        ${renderUtilities(snap, t, { includeLeave: true, includeZoomInline: snap.screen === 'battle', includeViewToggle: snap.screen === 'battle' })}
       </div>
     </header>
     <footer class="bottom-battle-bar">
@@ -503,5 +614,6 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
       ${snap.screen === 'battle' ? renderZoomControls(snap.zoom, t, 'zoom-bar--desktop') : ''}
     </footer>
     ${overlayHtml}
+    ${renderLeaveConfirmModal(snap, t)}
   `;
 }

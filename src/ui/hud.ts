@@ -1,3 +1,4 @@
+import type { BotDifficulty } from '../game/ai';
 import type {
   ClientMatchView,
   GameMode,
@@ -8,6 +9,7 @@ import type {
 import { DICTIONARIES, type Locale } from '../i18n';
 import type { LanInviteInfo } from '../net/lan-client';
 import type { BoardSide, TargetTool } from '../scene/board-view';
+import type { CameraViewMode } from '../scene/camera-rig';
 import type { QualityPreset } from '../scene/quality';
 import {
   renderBattleScreen,
@@ -26,12 +28,15 @@ export interface HudSnapshot {
   locale: Locale;
   muted: boolean;
   qualityPreset: QualityPreset;
+  cameraViewMode: CameraViewMode;
   settingsOpen: boolean;
   fleetPopoverSide: BoardSide | null;
   zoom: number;
   mode: GameMode;
+  botDifficulty: BotDifficulty;
   overdriveEnabled: boolean;
   quickBattle: boolean;
+  leaveConfirmOpen: boolean;
   roomCode: string;
   joinCodeDraft: string;
   lanInvite: LanInviteInfo | null;
@@ -57,12 +62,15 @@ export interface HudSnapshot {
   ghostActive: boolean;
   waitingRematch: boolean;
   peerDisconnected: boolean;
+  peerLeftOpenRoom: boolean;
 }
 
 export interface HudActions {
   onToggleLocale: () => void;
   onSetLocale: (locale: Locale) => void;
   onSetQuality: (preset: QualityPreset) => void;
+  onSetCameraView: (mode: CameraViewMode) => void;
+  onToggleCameraView: () => void;
   onToggleSettings: () => void;
   onToggleFleetPopover: (side: BoardSide) => void;
   onClosePopovers: () => void;
@@ -71,6 +79,9 @@ export interface HudActions {
   onZoomReset: () => void;
   onToggleMute: () => void;
   onLeaveToLobby: () => void;
+  onConfirmLeave: () => void;
+  onCancelLeave: () => void;
+  onSetBotDifficulty: (difficulty: BotDifficulty) => void;
   onStartAi: () => void;
   onStartHotseat: () => void;
   onOpenLan: () => void;
@@ -160,10 +171,26 @@ export class HudView {
   private onClick = (e: MouseEvent): void => {
     const target = e.target;
     if (!(target instanceof Element)) return;
+    if (target instanceof HTMLElement && target.dataset.backdropCancel === '1') {
+      this.actions.onCancelLeave();
+      return;
+    }
     const btn = target.closest<HTMLElement>(
-      '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality]',
+      '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality], [data-set-camera-view], [data-set-bot-difficulty]',
     );
     if (!btn) return;
+
+    const setBotDiff = btn.dataset.setBotDifficulty as BotDifficulty | undefined;
+    if (setBotDiff === 'cadet' || setBotDiff === 'operator' || setBotDiff === 'architect') {
+      this.actions.onSetBotDifficulty(setBotDiff);
+      return;
+    }
+
+    const setCameraView = btn.dataset.setCameraView as CameraViewMode | undefined;
+    if (setCameraView === 'perspective' || setCameraView === 'topdown') {
+      this.actions.onSetCameraView(setCameraView);
+      return;
+    }
 
     const setLocale = btn.dataset.setLocale as Locale | undefined;
     if (setLocale === 'uk' || setLocale === 'en') {
@@ -182,6 +209,9 @@ export class HudView {
       switch (action) {
         case 'toggle-locale':
           this.actions.onToggleLocale();
+          break;
+        case 'toggle-camera-view':
+          this.actions.onToggleCameraView();
           break;
         case 'toggle-settings':
           this.actions.onToggleSettings();
@@ -207,6 +237,12 @@ export class HudView {
           break;
         case 'leave':
           this.actions.onLeaveToLobby();
+          break;
+        case 'confirm-leave':
+          this.actions.onConfirmLeave();
+          break;
+        case 'cancel-leave':
+          this.actions.onCancelLeave();
           break;
         case 'start-ai':
           this.actions.onStartAi();

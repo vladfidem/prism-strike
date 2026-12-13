@@ -1,3 +1,5 @@
+import type { BotDifficulty } from './game/ai';
+
 export type Locale = 'uk' | 'en';
 
 export interface Dictionary {
@@ -10,6 +12,9 @@ export interface Dictionary {
   modeHotseatHint: string;
   modeLan: string;
   modeLanHint: string;
+  botDifficultyLabel: string;
+  botDifficultyName: Record<BotDifficulty, string>;
+  botDifficultyBlurb: Record<BotDifficulty, string>;
   overdriveLabel: string;
   overdriveHint: string;
   quickBattleLabel: string;
@@ -32,9 +37,12 @@ export interface Dictionary {
   lanErrorRoomFull: string;
   lanErrorGeneric: string;
   opponentDisconnected: string;
+  opponentLeftRoomTitle: string;
+  opponentLeftRoomHint: string;
   reconnectingNotice: string;
   peerReconnectingNotice: string;
   placementTitle: (playerLabel: string) => string;
+  placementTrayCaption: string;
   placementHint: string;
   rotateAction: string;
   randomAction: string;
@@ -75,6 +83,12 @@ export interface Dictionary {
   muteLabel: string;
   unmuteLabel: string;
   leaveLabel: string;
+  leaveConfirmTitle: string;
+  leaveConfirmLanTitle: string;
+  leaveConfirmBody: string;
+  leaveConfirmYes: string;
+  leaveConfirmNo: string;
+  touchConfirmHint: string;
   orientationH: string;
   orientationV: string;
   cellsUnit: string;
@@ -95,6 +109,10 @@ export interface Dictionary {
   zoomInLabel: string;
   zoomOutLabel: string;
   zoomResetLabel: string;
+  cameraViewLabel: string;
+  cameraView3D: string;
+  cameraViewTop: string;
+  cameraViewToggleAria: string;
   popupHit: string;
   popupChain: (combo: number) => string;
   popupShattered: string;
@@ -115,6 +133,17 @@ const UK: Dictionary = {
   modeHotseatHint: 'Класична дуель для двох на одному пристрої із завісами приватності.',
   modeLan: 'Онлайн / LAN Арена',
   modeLanHint: 'Кімната з 4-літерним кодом, QR-посиланням і живим привидом прицілу.',
+  botDifficultyLabel: 'Рівень бота',
+  botDifficultyName: {
+    cadet: 'Кадет',
+    operator: 'Оператор',
+    architect: 'Архітектор',
+  },
+  botDifficultyBlurb: {
+    cadet: 'Стріляє навмання, добиває через раз.',
+    operator: 'Теплова карта з живими людськими помилками.',
+    architect: 'Максимум щільності поля та OVERDRIVE без жалю.',
+  },
   overdriveLabel: 'Режим Овердрайв',
   overdriveHint: '3 влучання заряджають ЕХО-СКАН (2×2) або РИКОШЕТ-ПРОМІНЬ.',
   quickBattleLabel: 'Швидкий бій',
@@ -130,17 +159,20 @@ const UK: Dictionary = {
   waitingOpponentFleet: 'Матрицю зафіксовано. Чекаємо готовність суперника…',
   scanQrHint: 'Відскануйте QR телефоном у тому ж Wi-Fi або відкрийте посилання:',
   scanQrHintPublic: 'Поділіться посиланням або QR — працює з будь-якої мережі:',
-  openOnWifiHint: 'Працює в одній мережі Wi-Fi або онлайн через публічне посилання (ngrok).',
+  openOnWifiHint: 'Працює в одній мережі Wi-Fi, на Cloudflare або онлайн через ngrok.',
   roomCodeLabel: 'Код кімнати',
   lanErrorConnect: 'Не вдалося підключитися до сервера гри.',
   lanErrorRoomNotFound: 'Кімнату з таким кодом не знайдено.',
   lanErrorRoomFull: 'У цій кімнаті вже двоє гравців.',
   lanErrorGeneric: 'Помилка мережі. Спробуйте ще раз.',
-  opponentDisconnected: 'Суперник відключився від кімнати.',
+  opponentDisconnected: 'З’єднання з кімнатою втрачено.',
+  opponentLeftRoomTitle: 'Суперник вийшов із кімнати',
+  opponentLeftRoomHint: 'Кімната відкрита — суперник або інший гравець може зайти за цим кодом і продовжити партію:',
   reconnectingNotice: 'Відновлюємо з’єднання з кімнатою…',
   peerReconnectingNotice: 'Суперник відновлює зв’язок…',
   placementTitle: (playerLabel) => `Розстановка щита: ${playerLabel}`,
-  placementHint: 'Перетягни модуль на матрицю або клікни. Поворот — R, права кнопка чи клік по модулю.',
+  placementTrayCaption: 'Резонатори',
+  placementHint: 'Перетягни модуль із 3D-лотка або клікни. Поворот — R, ПКМ чи клік по модулю.',
   rotateAction: 'Повернути (R)',
   randomAction: 'Випадково',
   clearAction: 'Очистити',
@@ -161,12 +193,12 @@ const UK: Dictionary = {
   handoffContinue: 'Готово, відкрити матрицю',
   shieldTitle: (playerLabel) => `Хід переходить: ${playerLabel}`,
   shieldRevealNow: 'Відкрити зараз',
-  overdriveReady: 'Овердрайв готовий',
+  overdriveReady: 'Овердрайв готовий [1 / 2]',
   overdriveCharge: (value, max) => `Заряд ${value}/${max}`,
   echoScanName: 'ЕХО-СКАН 2×2',
-  echoScanHint: 'Показує кількість сегментів у квадраті 2×2 (0, 1, 2+).',
+  echoScanHint: 'Показує кількість сегментів у квадраті 2×2 (0, 1, 2+). Клавіша [1].',
   ricochetName: 'РИКОШЕТ-ПРОМІНЬ',
-  ricochetHint: 'При влучанні автоматично добиває сусідню клітинку.',
+  ricochetHint: 'При влучанні автоматично добиває сусідню клітинку. Клавіша [2].',
   cancelAbility: 'Скасувати',
   victoryTitle: (winnerLabel) => `Перемога: ${winnerLabel}`,
   defeatTitle: 'Ваш щит зруйновано',
@@ -180,6 +212,12 @@ const UK: Dictionary = {
   muteLabel: 'Вимкнути звук',
   unmuteLabel: 'Увімкнути звук',
   leaveLabel: 'Меню',
+  leaveConfirmTitle: 'Вийти в меню?',
+  leaveConfirmLanTitle: 'Покинути кімнату?',
+  leaveConfirmBody: 'Поточний прогрес партії буде втрачено.',
+  leaveConfirmYes: 'Вийти',
+  leaveConfirmNo: 'Грати далі',
+  touchConfirmHint: 'Торкніться клітинки ще раз для пострілу',
   orientationH: 'Гор.',
   orientationV: 'Верт.',
   cellsUnit: 'кл.',
@@ -200,6 +238,10 @@ const UK: Dictionary = {
   zoomInLabel: 'Наблизити',
   zoomOutLabel: 'Віддалити',
   zoomResetLabel: 'Скинути масштаб',
+  cameraViewLabel: 'Камера',
+  cameraView3D: '3D',
+  cameraViewTop: 'Зверху',
+  cameraViewToggleAria: 'Перемкнути вигляд камери: 3D / Зверху (V)',
   popupHit: 'ВЛУЧАННЯ!',
   popupChain: (combo) => `${combo}× СЕРІЯ!`,
   popupShattered: 'ЗНИЩЕНО!',
@@ -224,6 +266,17 @@ const EN: Dictionary = {
   modeHotseatHint: 'Two players on one device with privacy transitions.',
   modeLan: 'Online / LAN Arena',
   modeLanHint: '4-letter room code, QR link, and live opponent ghost reticle.',
+  botDifficultyLabel: 'Bot level',
+  botDifficultyName: {
+    cadet: 'Cadet',
+    operator: 'Operator',
+    architect: 'Architect',
+  },
+  botDifficultyBlurb: {
+    cadet: 'Fires mostly at random, follows hits occasionally.',
+    operator: 'Probability heatmap with realistic human slips.',
+    architect: 'Full density solver with ruthless OVERDRIVE use.',
+  },
   overdriveLabel: 'OVERDRIVE mode',
   overdriveHint: '3 hits charge ECHO SCAN (2×2) or RICOCHET BEAM.',
   quickBattleLabel: 'Quick Battle',
@@ -239,17 +292,20 @@ const EN: Dictionary = {
   waitingOpponentFleet: 'Matrix locked. Waiting for opponent…',
   scanQrHint: 'Scan on a phone over the same Wi-Fi or open this address:',
   scanQrHintPublic: 'Share this link or QR — works from any network:',
-  openOnWifiHint: 'Works over local Wi-Fi or online via public tunnel (ngrok).',
+  openOnWifiHint: 'Works over local Wi-Fi, Cloudflare Workers, or via ngrok tunnel.',
   roomCodeLabel: 'Room code',
   lanErrorConnect: 'Could not reach the game server.',
   lanErrorRoomNotFound: 'No room found with that code.',
   lanErrorRoomFull: 'That room already has two players.',
   lanErrorGeneric: 'Network error. Please try again.',
-  opponentDisconnected: 'Opponent disconnected from the room.',
+  opponentDisconnected: 'Connection to the room was lost.',
+  opponentLeftRoomTitle: 'Opponent left the room',
+  opponentLeftRoomHint: 'Room stays open — the opponent or another player can join with this code and continue the match:',
   reconnectingNotice: 'Reconnecting to room…',
   peerReconnectingNotice: 'Opponent is reconnecting…',
   placementTitle: (playerLabel) => `Deploy matrix: ${playerLabel}`,
-  placementHint: 'Drag onto the grid or click to place. Rotate with R, right-click, or click a placed module.',
+  placementTrayCaption: 'Resonators',
+  placementHint: 'Drag from the 3D tray or click to place. Rotate with R, right-click, or click a placed module.',
   rotateAction: 'Rotate (R)',
   randomAction: 'Randomize',
   clearAction: 'Clear',
@@ -270,12 +326,12 @@ const EN: Dictionary = {
   handoffContinue: 'Reveal matrix',
   shieldTitle: (playerLabel) => `Switching to ${playerLabel}`,
   shieldRevealNow: 'Reveal now',
-  overdriveReady: 'OVERDRIVE charged',
+  overdriveReady: 'OVERDRIVE charged [1 / 2]',
   overdriveCharge: (value, max) => `Charge ${value}/${max}`,
   echoScanName: 'ECHO SCAN 2×2',
-  echoScanHint: 'Reveals enemy segment count inside a 2×2 square (0, 1, 2+).',
+  echoScanHint: 'Reveals enemy segment count inside a 2×2 square (0, 1, 2+). Key [1].',
   ricochetName: 'RICOCHET BEAM',
-  ricochetHint: 'On hit, bounces onto a random adjacent tile.',
+  ricochetHint: 'On hit, bounces onto a random adjacent tile. Key [2].',
   cancelAbility: 'Cancel',
   victoryTitle: (winnerLabel) => `Victory: ${winnerLabel}`,
   defeatTitle: 'Shield shattered',
@@ -289,6 +345,12 @@ const EN: Dictionary = {
   muteLabel: 'Mute audio',
   unmuteLabel: 'Unmute audio',
   leaveLabel: 'Lobby',
+  leaveConfirmTitle: 'Return to lobby?',
+  leaveConfirmLanTitle: 'Leave room?',
+  leaveConfirmBody: 'Current match progress will be lost.',
+  leaveConfirmYes: 'Leave',
+  leaveConfirmNo: 'Keep playing',
+  touchConfirmHint: 'Tap the locked tile again to fire',
   orientationH: 'Horiz.',
   orientationV: 'Vert.',
   cellsUnit: 'cells',
@@ -309,6 +371,10 @@ const EN: Dictionary = {
   zoomInLabel: 'Zoom in',
   zoomOutLabel: 'Zoom out',
   zoomResetLabel: 'Reset zoom',
+  cameraViewLabel: 'Camera',
+  cameraView3D: '3D',
+  cameraViewTop: 'Top',
+  cameraViewToggleAria: 'Toggle camera view: 3D / Top-down (V)',
   popupHit: 'HIT!',
   popupChain: (combo) => `${combo}× CHAIN!`,
   popupShattered: 'SHATTERED!',

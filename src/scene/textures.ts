@@ -28,7 +28,11 @@ export function createRulerTexture(
   labels.forEach((label, i) => {
     const x = horizontal ? i * stepPx + stepPx / 2 : canvas.width / 2;
     const y = horizontal ? canvas.height / 2 : i * stepPx + stepPx / 2;
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
     ctx.strokeText(label, x, y);
+    ctx.shadowColor = colorCss;
+    ctx.shadowBlur = 12;
     ctx.fillText(label, x, y);
   });
   const texture = new THREE.CanvasTexture(canvas);
@@ -53,7 +57,11 @@ export function createCaptionTexture(text: string, colorCss: string, anisotropy 
   ctx.lineWidth = 14;
   ctx.strokeStyle = 'rgba(4, 8, 18, 0.96)';
   ctx.fillStyle = colorCss;
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
   ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
+  ctx.shadowColor = colorCss;
+  ctx.shadowBlur = 16;
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = anisotropy;

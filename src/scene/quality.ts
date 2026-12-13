@@ -3,14 +3,13 @@ export type QualityPreset = 'auto' | 'high' | 'medium';
 export interface ResolvedQualityProfile {
   preset: QualityPreset;
   effectiveTier: 'high' | 'medium';
-  pixelRatioCap: number;
   msaaSamples: number;
+  pixelRatioCap: number;
   bloomEnabled: boolean;
   bloomScale: number;
-  fxaaEnabled: boolean;
+  bloomStrength: number;
   starCount: number;
   maxShards: number;
-  envResolution: number;
   maxAnisotropy: number;
 }
 
@@ -58,20 +57,19 @@ export function nextQualityPreset(current: QualityPreset): QualityPreset {
 }
 
 export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityProfile {
-  const { isIos, isSafari, isMobile } = detectMobileOrSafari();
+  const { isIos, isMobile } = detectMobileOrSafari();
 
   if (preset === 'medium') {
     return {
       preset,
       effectiveTier: 'medium',
-      pixelRatioCap: isMobile ? 1.35 : 1.5,
       msaaSamples: 2,
+      pixelRatioCap: isMobile ? 1.35 : 1.5,
       bloomEnabled: true,
-      bloomScale: 0.5,
-      fxaaEnabled: true,
-      starCount: 110,
-      maxShards: 32,
-      envResolution: 128,
+      bloomScale: 0.62,
+      bloomStrength: 0.62,
+      starCount: 180,
+      maxShards: 52,
       maxAnisotropy: 4,
     };
   }
@@ -80,31 +78,29 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
     return {
       preset,
       effectiveTier: 'high',
+      msaaSamples: isMobile ? 2 : 4,
       pixelRatioCap: isIos ? 1.85 : 2,
-      msaaSamples: 4,
       bloomEnabled: true,
-      bloomScale: isMobile ? 0.65 : 0.75,
-      fxaaEnabled: false,
-      starCount: 240,
-      maxShards: 64,
-      envResolution: 256,
+      bloomScale: isMobile ? 0.68 : 0.85,
+      bloomStrength: 0.7,
+      starCount: 380,
+      maxShards: 96,
       maxAnisotropy: 8,
     };
   }
 
-  // Auto: tuned for crisp visuals + smooth 60/120fps without iOS WebGL memory pressure
+  // Auto: single-target scene MSAA resolved once before bloom (zero MSAA overhead on post passes)
   if (isIos || isMobile) {
     return {
       preset: 'auto',
       effectiveTier: 'medium',
+      msaaSamples: 2,
       pixelRatioCap: isIos ? 1.75 : 1.65,
-      msaaSamples: isSafari ? 4 : 2,
       bloomEnabled: true,
-      bloomScale: 0.5,
-      fxaaEnabled: false,
-      starCount: 140,
-      maxShards: 42,
-      envResolution: 128,
+      bloomScale: 0.66,
+      bloomStrength: 0.66,
+      starCount: 240,
+      maxShards: 68,
       maxAnisotropy: 4,
     };
   }
@@ -112,14 +108,13 @@ export function resolveQualityProfile(preset: QualityPreset): ResolvedQualityPro
   return {
     preset: 'auto',
     effectiveTier: 'high',
-    pixelRatioCap: 2,
     msaaSamples: 4,
+    pixelRatioCap: 2,
     bloomEnabled: true,
-    bloomScale: 0.75,
-    fxaaEnabled: false,
-    starCount: 220,
-    maxShards: 56,
-    envResolution: 256,
+    bloomScale: 0.85,
+    bloomStrength: 0.7,
+    starCount: 360,
+    maxShards: 90,
     maxAnisotropy: 8,
   };
 }

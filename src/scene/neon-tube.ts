@@ -1,21 +1,57 @@
 import * as THREE from 'three';
 
+const SHARED_VIEWPORT_H = { value: 720 };
+
 /**
- * Smooth cylindrical HDR neon tube material: hot luminous core with an analytical
- * view-angle alpha falloff to 0 at polygon silhouettes (zero stair-stepping even at
- * shallow perspective angles) and fog disabled so brightness never fades with camera distance.
+ * Updates the shared drawing-buffer pixel height used by all pixel-clamped neon tubes.
+ * Call whenever canvas size or pixel ratio changes.
  */
-export function createNeonTubeMaterial(color: THREE.Color, intensity: number): THREE.ShaderMaterial {
+export function setNeonTubeViewportHeight(drawingBufferHeightPx: number): void {
+  if (Number.isFinite(drawingBufferHeightPx) && drawingBufferHeightPx >= 1) {
+    SHARED_VIEWPORT_H.value = drawingBufferHeightPx;
+  }
+}
+
+/**
+ * Smooth cylindrical HDR neon tube material with screen-space minimum-pixel thickness clamping
+ * and energy conservation. Prevents subpixel breakup/dashing when zoomed out while keeping
+ * analytical ~1px silhouette anti-aliasing without narrowing the glowing core.
+ */
+export function createNeonTubeMaterial(
+  color: THREE.Color,
+  intensity: number,
+  radius = 0.036,
+  minPx = 1.65,
+): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: color.clone() },
       uIntensity: { value: intensity },
+      uRadius: { value: radius },
+      uMinPx: { value: minPx },
+      uViewportH: SHARED_VIEWPORT_H,
     },
     vertexShader: /* glsl */ `
+      uniform float uRadius;
+      uniform float uMinPx;
+      uniform float uViewportH;
       varying vec3 vNormalView;
       varying vec3 vViewPos;
+      varying float vEnergy;
+
       void main() {
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float modelScale = max(length(modelViewMatrix[0].xyz), 0.001);
+        vec4 mvCenter = modelViewMatrix * vec4(position - normal * uRadius, 1.0);
+        float depth = max(-mvCenter.z, 0.1);
+        float projScale = max(abs(projectionMatrix[1][1]), 0.001);
+        float pxWorld = (2.0 * depth) / (projScale * max(uViewportH, 1.0));
+
+        float worldRadius = uRadius * modelScale;
+        float rEff = max(worldRadius, uMinPx * 0.5 * pxWorld);
+        vEnergy = clamp(worldRadius / max(rEff, 0.0001), 0.18, 1.0);
+
+        float expandLocal = max(0.0, rEff - worldRadius) / modelScale;
+        vec4 mv = modelViewMatrix * vec4(position + normal * expandLocal, 1.0);
         vViewPos = -mv.xyz;
         vNormalView = normalize(normalMatrix * normal);
         gl_Position = projectionMatrix * mv;
@@ -26,12 +62,16 @@ export function createNeonTubeMaterial(color: THREE.Color, intensity: number): T
       uniform float uIntensity;
       varying vec3 vNormalView;
       varying vec3 vViewPos;
+      varying float vEnergy;
+
       void main() {
         float ndotv = abs(dot(normalize(vNormalView), normalize(vViewPos)));
         float core = pow(clamp(ndotv, 0.0001, 1.0), 0.72);
-        float alpha = smoothstep(0.02, 0.44, ndotv);
-        vec3 col = mix(uColor, vec3(1.0), core * 0.16) * uIntensity * (0.48 + 0.72 * core);
-        gl_FragColor = vec4(col, alpha);
+        // Analytical ~1px silhouette AA without sacrificing half the tube diameter
+        float edgeWidth = clamp(fwidth(ndotv) * 1.15, 0.06, 0.28);
+        float alpha = smoothstep(0.0, edgeWidth, ndotv) * vEnergy;
+        vec3 col = mix(uColor, vec3(1.0), core * 0.16) * uIntensity * (0.52 + 0.68 * core);
+        gl_FragColor = vec4(max(col, vec3(0.0)), clamp(alpha, 0.0, 1.0));
       }
     `,
     transparent: true,

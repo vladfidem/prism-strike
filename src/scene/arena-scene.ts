@@ -13,6 +13,7 @@ import {
 import { BoardView, type BoardSide, type TargetTool } from './board-view';
 import {
   CameraRig,
+  GyroParallaxFilter,
   ZOOM_STEP,
   loadCameraViewMode,
   saveCameraViewMode,
@@ -21,6 +22,7 @@ import {
   type TurnFocusSide,
 } from './camera-rig';
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
+import { setNeonTubeViewportHeight } from './neon-tube';
 import { PerfMonitor } from './perf-monitor';
 import { createPostFxRig, type PostFxRig } from './post-fx';
 import {
@@ -59,6 +61,7 @@ export class ArenaScene {
   private readonly placementTray: PlacementTray;
   private readonly vfx: ArenaVfx;
   private readonly perfMonitor: PerfMonitor;
+  private readonly gyroFilter = new GyroParallaxFilter();
   private readonly scratchBufferSize = new THREE.Vector2();
 
   private qualityPreset: QualityPreset;
@@ -146,6 +149,7 @@ export class ArenaScene {
     const initialPr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
     this.renderer.setPixelRatio(initialPr);
     this.renderer.setSize(this.width, this.height);
+    setNeonTubeViewportHeight(this.height * initialPr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -340,6 +344,7 @@ export class ArenaScene {
     const pr = Math.min(window.devicePixelRatio || 1, this.qualityProfile.pixelRatioCap);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height);
+    setNeonTubeViewportHeight(this.height * pr);
     this.vfx.setMaxShards(this.qualityProfile.maxShards);
     this.environment.applyQuality(this.renderer, this.qualityProfile);
     this.postFx.dispose();
@@ -969,9 +974,10 @@ export class ArenaScene {
 
   private onDeviceOrientation(e: DeviceOrientationEvent): void {
     if (e.gamma === null || e.beta === null) return;
-    const gx = THREE.MathUtils.clamp(e.gamma / 26, -1, 1);
-    const by = THREE.MathUtils.clamp((e.beta - 42) / 26, -1, 1);
-    this.cameraRig.setParallaxTarget(gx, by);
+    const filtered = this.gyroFilter.update(e.gamma, e.beta);
+    if (filtered.changed) {
+      this.cameraRig.setParallaxTarget(filtered.nx, filtered.ny);
+    }
   }
 
   private syncVisualViewportVars(): void {
@@ -997,6 +1003,7 @@ export class ArenaScene {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height);
+    setNeonTubeViewportHeight(this.height * pr);
     this.postFx.resize(this.width, this.height, pr);
     this.layoutBoards(false);
 

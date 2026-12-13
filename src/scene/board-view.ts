@@ -175,7 +175,7 @@ export class BoardView {
 
     // Smooth cylindrical HDR neon perimeter tubes with analytical soft edges and fog disabled
     // so glow stays completely steady from near to far edge at every camera zoom level.
-    this.rimTubeMat = trackMat(createNeonTubeMaterial(this.accentColor, side === 'self' ? 1.52 : 2.85));
+    this.rimTubeMat = trackMat(createNeonTubeMaterial(this.accentColor, side === 'self' ? 1.52 : 2.85, 0.036));
     const railSpan = frameSpan + 0.08;
     buildNeonRectFrame(this.group, {
       width: railSpan,

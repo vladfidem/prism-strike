@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { CameraRig, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../src/scene/camera-rig';
+import { CameraRig, GyroParallaxFilter, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from '../src/scene/camera-rig';
 
 describe('CameraRig turn focus, zoom, and viewport resilience', () => {
   it('gently shifts look target toward the active board on desktop without losing either board', () => {
@@ -188,5 +188,35 @@ describe('CameraRig turn focus, zoom, and viewport resilience', () => {
     // Changing screen mode resets pan offset cleanly
     rig.setFocusMode('placement');
     expect(rig.getPanOffset()).toEqual({ x: 0, z: 0 });
+  });
+
+  it('filters gyroscope micro-jitter within deadzone while smoothly tracking real device tilts', () => {
+    const filter = new GyroParallaxFilter({ deadzoneDeg: 0.55, alpha: 0.25 });
+
+    // Initial resting orientation establishes neutral baseline
+    const rest = filter.update(0, 42);
+    expect(rest.changed).toBe(true);
+    expect(rest.nx).toBeCloseTo(0, 5);
+    expect(rest.ny).toBeCloseTo(0, 5);
+
+    // Sub-degree MEMS sensor jitter around rest must not move the camera
+    for (let i = 0; i < 20; i += 1) {
+      const jitterG = (i % 2 === 0 ? 1 : -1) * 0.35;
+      const jitterB = 42 + (i % 3 === 0 ? 0.3 : -0.25);
+      const out = filter.update(jitterG, jitterB);
+      expect(out.changed).toBe(false);
+      expect(out.nx).toBeCloseTo(0, 5);
+      expect(out.ny).toBeCloseTo(0, 5);
+    }
+
+    // Real intentional tilt of +13 degrees smoothly updates parallax toward +0.5
+    let last = rest;
+    for (let i = 0; i < 25; i += 1) {
+      last = filter.update(13, 42);
+    }
+    expect(last.changed).toBe(true);
+    expect(last.nx).toBeGreaterThan(0.42);
+    expect(last.nx).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(last.ny)).toBeLessThan(0.05);
   });
 });

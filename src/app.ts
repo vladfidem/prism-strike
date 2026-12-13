@@ -108,7 +108,7 @@ export class PrismStrikeApp {
           const rounded = Math.round(zoom * 100) / 100;
           if (rounded !== this.zoomLevel) {
             this.zoomLevel = rounded;
-            this.renderHud();
+            this.hud.patchZoom(rounded);
           }
         },
       },
@@ -164,15 +164,15 @@ export class PrismStrikeApp {
       },
       onZoomIn: () => {
         this.zoomLevel = this.arena.zoomIn();
-        this.renderHud();
+        this.hud.patchZoom(this.zoomLevel);
       },
       onZoomOut: () => {
         this.zoomLevel = this.arena.zoomOut();
-        this.renderHud();
+        this.hud.patchZoom(this.zoomLevel);
       },
       onZoomReset: () => {
         this.zoomLevel = this.arena.resetZoom();
-        this.renderHud();
+        this.hud.patchZoom(this.zoomLevel);
       },
       onToggleMute: () => {
         this.sound.toggleMute();
@@ -354,13 +354,13 @@ export class PrismStrikeApp {
     if (this.screen === 'placement' || this.screen === 'battle') {
       if (e.key === '+' || e.key === '=') {
         this.zoomLevel = this.arena.zoomIn();
-        this.renderHud();
+        this.hud.patchZoom(this.zoomLevel);
       } else if (e.key === '-') {
         this.zoomLevel = this.arena.zoomOut();
-        this.renderHud();
+        this.hud.patchZoom(this.zoomLevel);
       } else if (e.key === '0') {
         this.zoomLevel = this.arena.resetZoom();
-        this.renderHud();
+        this.hud.patchZoom(this.zoomLevel);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         this.arena.panBy(-1.4, 0);

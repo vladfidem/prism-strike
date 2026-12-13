@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BOARD_SIZE, type ShotMark } from '../game/engine.mjs';
+import { createNeonRimMaterial } from './neon-rim-material';
 import { TILE_STEP } from './resonator-meshes';
 
 export type TileHighlight = 'none' | 'hover' | 'valid' | 'invalid' | 'scan' | 'ricochet' | 'ghost';
@@ -42,6 +43,7 @@ const COLOR_WHITE = new THREE.Color(0xffffff);
 
 const TILE_COUNT = BOARD_SIZE * BOARD_SIZE;
 const TILE_W = 0.82;
+const RIM_QUAD_SIZE = TILE_W + 0.14;
 const BEVEL = 0.055;
 const DEPTH = 0.2;
 const TOP_OFFSET = DEPTH + BEVEL;
@@ -62,10 +64,10 @@ function createRoundedRectShape(width: number, radius: number): THREE.Shape {
 }
 
 let sharedTileGeo: THREE.ExtrudeGeometry | null = null;
-let sharedRimGeo: THREE.ShapeGeometry | null = null;
+let sharedRimGeo: THREE.PlaneGeometry | null = null;
 let sharedRefCount = 0;
 
-function acquireTileGeometries(): { tile: THREE.ExtrudeGeometry; rim: THREE.ShapeGeometry } {
+function acquireTileGeometries(): { tile: THREE.ExtrudeGeometry; rim: THREE.PlaneGeometry } {
   if (!sharedTileGeo || !sharedRimGeo) {
     sharedTileGeo = new THREE.ExtrudeGeometry(createRoundedRectShape(TILE_W, 0.1), {
       depth: DEPTH,
@@ -78,11 +80,9 @@ function acquireTileGeometries(): { tile: THREE.ExtrudeGeometry; rim: THREE.Shap
     sharedTileGeo.rotateX(-Math.PI / 2);
     sharedTileGeo.translate(0, -TOP_OFFSET, 0); // Top face sits flush at y = 0
 
-    const frame = createRoundedRectShape(TILE_W - 0.016, 0.095);
-    frame.holes.push(createRoundedRectShape(TILE_W - 0.156, 0.05));
-    sharedRimGeo = new THREE.ShapeGeometry(frame, 5);
+    sharedRimGeo = new THREE.PlaneGeometry(RIM_QUAD_SIZE, RIM_QUAD_SIZE);
     sharedRimGeo.rotateX(-Math.PI / 2);
-    sharedRimGeo.translate(0, 0.005, 0);
+    sharedRimGeo.translate(0, 0.006, 0);
   }
   sharedRefCount += 1;
   return { tile: sharedTileGeo, rim: sharedRimGeo };
@@ -117,7 +117,7 @@ export class TileGrid {
 
   private readonly side: 'self' | 'enemy';
   private readonly tileMat: THREE.MeshStandardMaterial;
-  private readonly rimMat: THREE.MeshBasicMaterial;
+  private readonly rimMat: THREE.ShaderMaterial;
   private readonly accent: THREE.Color;
   private readonly waves: WaveRipple[] = [];
   private lastTime = 0;
@@ -139,10 +139,11 @@ export class TileGrid {
       envMapIntensity: 1.15,
       fog: false,
     });
-    this.rimMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      toneMapped: false,
-      fog: false,
+    this.rimMat = createNeonRimMaterial({
+      halfSize: (TILE_W - 0.016 + (TILE_W - 0.156)) / 4,
+      cornerRadius: 0.072,
+      halfWidth: 0.035,
+      quadHalfSize: RIM_QUAD_SIZE / 2,
     });
 
     this.mesh = new THREE.InstancedMesh(tile, this.tileMat, TILE_COUNT);

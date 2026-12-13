@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { ResolutionGovernor } from '../src/scene/resolution-governor';
+
+describe('ResolutionGovernor adaptive DPR scaling', () => {
+  const FRAME_60 = 1000 / 60; // 16.67ms
+  const FRAME_120 = 1000 / 120; // 8.33ms
+
+  function runFrames(gov: ResolutionGovernor, count: number, dtMs: number, displayMs: number, hidden = false): number[] {
+    const changes: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const next = gov.update(dtMs, displayMs, hidden);
+      if (next !== null) changes.push(next);
+    }
+    return changes;
+  }
+
+  it('ignores load during the initial 2s warmup period and steps down after 1.5s of sustained overload', () => {
+    const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
+    expect(gov.getCurrentDpr()).toBe(2.5);
+
+    // 1.9s of heavy 26ms frames during warmup -> must NOT step down yet
+    const duringWarmup = runFrames(gov, 70, 26, FRAME_60); // 1.82s
+    expect(duringWarmup).toEqual([]);
+    expect(gov.getCurrentDpr()).toBe(2.5);
+
+    // Finish warmup + sustain 1.5s+ of overload (>1.2× 16.67ms = 20ms)
+    const afterWarmup = runFrames(gov, 90, 26, FRAME_60); // 2.34s
+    expect(afterWarmup).toEqual([2.25]);
+    expect(gov.getCurrentDpr()).toBe(2.25);
+  });
+
+  it('ignores isolated spikes >100ms and hidden-tab frames without lowering resolution', () => {
+    const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
+
+    // Pass 2s warmup smoothly
+    runFrames(gov, 130, FRAME_60, FRAME_60);
+    expect(gov.getCurrentDpr()).toBe(2.5);
+
+    // Inject several isolated 250ms hitches mixed with normal frames
+    for (let i = 0; i < 10; i += 1) {
+      expect(gov.update(250, FRAME_60)).toBeNull();
+      expect(gov.update(FRAME_60, FRAME_60)).toBeNull();
+    }
+    expect(gov.getCurrentDpr()).toBe(2.5);
+
+    // Hidden tab frames must reset state to warmup without stepping down
+    expect(runFrames(gov, 40, 45, FRAME_60, true)).toEqual([]);
+    expect(gov.getCurrentDpr()).toBe(2.5);
+  });
+
+  it('steps up after 6s of smooth headroom on both 60Hz VSync and 120Hz ProMotion displays', () => {
+    // 60Hz VSync-locked iPhone 12 (rAF delivers ~16.67ms when GPU has headroom)
+    const gov60 = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
+    runFrames(gov60, 125, FRAME_60, FRAME_60); // ~2.08s warmup
+    expect(gov60.getCurrentDpr()).toBe(2.5);
+
+    const up60 = runFrames(gov60, 380, FRAME_60, FRAME_60); // ~6.33s smooth
+    expect(up60).toEqual([2.75]);
+    expect(gov60.getCurrentDpr()).toBe(2.75);
+
+    // 120Hz ProMotion iPhone 17 (rAF delivers ~8.33ms)
+    const gov120 = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
+    runFrames(gov120, 250, FRAME_120, FRAME_120); // ~2.08s warmup
+    const up120 = runFrames(gov120, 750, FRAME_120, FRAME_120); // ~6.25s smooth
+    expect(up120).toEqual([2.75]);
+  });
+
+  it('locks the ceiling to prevent sawtooth oscillation when a step-up quickly triggers a step-down', () => {
+    const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
+
+    // Warmup (2s) + smooth headroom (6.2s) -> steps up 2.5 -> 2.75
+    runFrames(gov, 125, FRAME_60, FRAME_60);
+    expect(runFrames(gov, 380, FRAME_60, FRAME_60)).toEqual([2.75]);
+
+    // Immediately overloaded at 2.75 (2s warmup + 1.6s slow = 3.6s <= 5s) -> steps back down to 2.5 and LOCKS
+    const down = runFrames(gov, 160, 26, FRAME_60); // 4.16s
+    expect(down).toEqual([2.5]);
+    expect(gov.isLocked()).toBe(true);
+    expect(gov.getEffectiveCeiling()).toBe(2.5);
+
+    // Even after 15 seconds of smooth 60fps, must NOT step back up to 2.75 (zero sawtooth!)
+    const later = runFrames(gov, 900, FRAME_60, FRAME_60);
+    expect(later).toEqual([]);
+    expect(gov.getCurrentDpr()).toBe(2.5);
+  });
+
+  it('respects floor/ceiling bounds, pauses after resize notification, and stays fixed when disabled', () => {
+    const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 2.0, start: 1.75, enabled: true });
+
+    // Warmup + sustained overload drops to floor 1.5 and never goes below
+    runFrames(gov, 125, FRAME_60, FRAME_60);
+    expect(runFrames(gov, 120, 30, FRAME_60)).toEqual([1.5]);
+    expect(runFrames(gov, 300, 30, FRAME_60)).toEqual([]);
+    expect(gov.getCurrentDpr()).toBe(1.5);
+
+    // Resize triggers fresh warmup so a 1.6s slow burst right after resize does not drop immediately
+    const gov2 = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
+    runFrames(gov2, 130, FRAME_60, FRAME_60); // out of warmup
+    gov2.notifyResize();
+    expect(runFrames(gov2, 65, 26, FRAME_60)).toEqual([]); // 1.69s still in warmup
+
+    // Disabled (fixed preset) never changes DPR
+    const fixed = new ResolutionGovernor({ floor: 3.0, ceiling: 3.0, start: 3.0, enabled: false });
+    expect(runFrames(fixed, 400, 35, FRAME_60)).toEqual([]);
+    expect(fixed.getCurrentDpr()).toBe(3.0);
+  });
+});

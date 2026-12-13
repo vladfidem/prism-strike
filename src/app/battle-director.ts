@@ -176,6 +176,14 @@ export class BattleDirector {
     const beamColor = isRicochet ? 0xffd644 : targetSide === 'enemy' ? 0x2ef2ff : 0xff2d8d;
     this.sound.playShot(isRicochet);
 
+    // Pre-build shattered wireframe holograms during projectile flight (360ms before impact)
+    if (primary.outcome === 'shattered' && primary.resonator) {
+      this.arena.prepareShatterHologram(targetSide, primary.resonator);
+    }
+    if (secondary?.outcome === 'shattered' && secondary.resonator) {
+      this.arena.prepareShatterHologram(targetSide, secondary.resonator);
+    }
+
     this.arena.launchShot({
       targetSide,
       row: primary.row,

@@ -75,10 +75,14 @@ function renderFleetPopoverRows(status: FleetStatusEntry[], t: Dictionary): stri
     .join('');
 }
 
+export function formatZoomLabel(zoom: number): string {
+  return `${zoom.toFixed(2).replace(/0$/, '')}×`;
+}
+
 export function renderZoomControls(zoom: number, t: Dictionary, extraClass = ''): string {
   const canOut = zoom > MIN_ZOOM + 0.01;
   const canIn = zoom < MAX_ZOOM - 0.01;
-  const zoomLabel = `${zoom.toFixed(2).replace(/0$/, '')}×`;
+  const zoomLabel = formatZoomLabel(zoom);
   return `
     <div class="zoom-bar hud-interactive ${extraClass}" role="group" aria-label="${escapeHtml(t.zoomResetLabel)}">
       <button type="button" class="icon-btn zoom-btn" data-action="zoom-out" aria-label="${escapeHtml(t.zoomOutLabel)}" title="${escapeHtml(t.zoomOutLabel)}" ${canOut ? '' : 'disabled'}>−</button>

@@ -11,7 +11,8 @@ interface FlashSlot {
 
 interface ActiveBeam {
   curve: THREE.QuadraticBezierCurve3;
-  geo: THREE.TubeGeometry;
+  geo: THREE.BufferGeometry;
+  pooled: boolean;
   mat: THREE.MeshBasicMaterial;
   headMat: THREE.MeshBasicMaterial;
   head: THREE.Mesh;
@@ -24,6 +25,20 @@ interface ActiveBeam {
   maxTime: number;
   onImpact: () => void;
   impacted: boolean;
+}
+
+interface PendingShatterBurst {
+  minX: number;
+  minY: number;
+  minZ: number;
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  cx: number;
+  cy: number;
+  cz: number;
+  colorHex: number;
+  remaining: number;
 }
 
 interface ActivePillar {
@@ -72,6 +87,49 @@ interface ActiveScanWave {
 
 const MAX_SHARD_POOL = 320;
 const FLASH_LIGHT_POOL = 4;
+const BEAM_POOL_SIZE = 3;
+const BEAM_SEGMENTS = 64;
+const BEAM_RADIAL = 6;
+const SHARD_SPAWN_BUDGET_PER_FRAME = 36;
+
+const RING_COS = new Float32Array(BEAM_RADIAL + 1);
+const RING_SIN = new Float32Array(BEAM_RADIAL + 1);
+for (let j = 0; j <= BEAM_RADIAL; j += 1) {
+  const a = (j / BEAM_RADIAL) * Math.PI * 2;
+  RING_COS[j] = Math.cos(a);
+  RING_SIN[j] = Math.sin(a);
+}
+
+function createReusableBeamGeometry(): THREE.BufferGeometry {
+  const ringStride = BEAM_RADIAL + 1;
+  const vertCount = (BEAM_SEGMENTS + 1) * ringStride;
+  const positions = new Float32Array(vertCount * 3);
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+
+  const indices = new Uint16Array(BEAM_SEGMENTS * BEAM_RADIAL * 6);
+  let ptr = 0;
+  for (let i = 0; i < BEAM_SEGMENTS; i += 1) {
+    for (let j = 0; j < BEAM_RADIAL; j += 1) {
+      const a = i * ringStride + j;
+      const b = (i + 1) * ringStride + j;
+      const c = (i + 1) * ringStride + (j + 1);
+      const d = i * ringStride + (j + 1);
+      indices[ptr++] = a;
+      indices[ptr++] = b;
+      indices[ptr++] = d;
+      indices[ptr++] = b;
+      indices[ptr++] = c;
+      indices[ptr++] = d;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', posAttr);
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.setDrawRange(0, 0);
+  return geo;
+}
 
 function hdrColor(hex: number, scale: number): THREE.Color {
   return new THREE.Color(hex).multiplyScalar(scale);
@@ -91,7 +149,7 @@ function makeAdditiveMat(color: THREE.Color, opacity = 1): THREE.MeshBasicMateri
 }
 
 /** Custom GLSL plasma impact column with scrolling energy bands & radial filaments (NaN-safe for iOS Metal/Safari). */
-function createPlasmaColumnMaterial(colorHex: number): THREE.ShaderMaterial {
+export function createPlasmaColumnMaterial(colorHex: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -136,6 +194,8 @@ export class ArenaVfx {
   private readonly pillars: ActivePillar[] = [];
   private readonly rings: ActiveRing[] = [];
   private readonly scanWaves: ActiveScanWave[] = [];
+  private readonly pendingShatterBursts: PendingShatterBurst[] = [];
+  private readonly beamGeoPool: THREE.BufferGeometry[] = [];
   private readonly timers = new Set<number>();
 
   // Single InstancedMesh pool for all sparks, splashes & shatter crystal shards (1 draw call total)
@@ -163,15 +223,22 @@ export class ArenaVfx {
   private readonly scratchBoxSize = new THREE.Vector3();
   private readonly scratchVec = new THREE.Vector3();
   private readonly scratchDir = new THREE.Vector3();
+  private readonly scratchTubeP = new THREE.Vector3();
+  private readonly scratchTubeT = new THREE.Vector3();
+  private readonly scratchTubeN = new THREE.Vector3();
+  private readonly scratchTubeB = new THREE.Vector3();
+  private readonly scratchTubeUp = new THREE.Vector3();
 
   constructor(
     scene: THREE.Scene,
     private readonly popupContainer: HTMLElement,
+    maxFlashLights = FLASH_LIGHT_POOL,
   ) {
     scene.add(this.root);
 
     // Pre-allocated fixed pool of dynamic flash PointLights (zero runtime shader recompilation!)
-    for (let i = 0; i < FLASH_LIGHT_POOL; i += 1) {
+    const lightCount = Math.max(1, Math.min(FLASH_LIGHT_POOL, Math.floor(maxFlashLights)));
+    for (let i = 0; i < lightCount; i += 1) {
       const light = new THREE.PointLight(0xffffff, 0, 10, 1.55);
       scene.add(light);
       this.flashes.push({ light, life: 0, max: 1, peak: 0 });
@@ -216,6 +283,68 @@ export class ArenaVfx {
     this.columnGeo.translate(0, 0.5, 0);
     this.ringGeo = new THREE.RingGeometry(0.84, 1.0, 56);
     this.ringGeo.rotateX(-Math.PI / 2);
+
+    for (let i = 0; i < BEAM_POOL_SIZE; i += 1) {
+      this.beamGeoPool.push(createReusableBeamGeometry());
+    }
+  }
+
+  private fillBeamTubePositions(
+    geo: THREE.BufferGeometry,
+    curve: THREE.QuadraticBezierCurve3,
+    radius: number,
+  ): void {
+    const posAttr = geo.attributes.position as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const ringStride = BEAM_RADIAL + 1;
+
+    for (let i = 0; i <= BEAM_SEGMENTS; i += 1) {
+      const u = i / BEAM_SEGMENTS;
+      curve.getPoint(u, this.scratchTubeP);
+      curve.getTangent(u, this.scratchTubeT);
+
+      if (i === 0) {
+        if (Math.abs(this.scratchTubeT.y) < 0.92) {
+          this.scratchTubeUp.set(0, 1, 0);
+        } else {
+          this.scratchTubeUp.set(1, 0, 0);
+        }
+        this.scratchTubeB.crossVectors(this.scratchTubeT, this.scratchTubeUp).normalize();
+        this.scratchTubeN.crossVectors(this.scratchTubeB, this.scratchTubeT).normalize();
+      } else {
+        // Parallel-transport frame along the curve for twist-free rings
+        const dot = this.scratchTubeN.dot(this.scratchTubeT);
+        this.scratchTubeN.addScaledVector(this.scratchTubeT, -dot);
+        if (this.scratchTubeN.lengthSq() < 1e-6) {
+          this.scratchTubeUp.set(0, 1, 0);
+          this.scratchTubeN.crossVectors(this.scratchTubeUp, this.scratchTubeT);
+        }
+        this.scratchTubeN.normalize();
+        this.scratchTubeB.crossVectors(this.scratchTubeT, this.scratchTubeN).normalize();
+      }
+
+      const px = this.scratchTubeP.x;
+      const py = this.scratchTubeP.y;
+      const pz = this.scratchTubeP.z;
+      const nx = this.scratchTubeN.x;
+      const ny = this.scratchTubeN.y;
+      const nz = this.scratchTubeN.z;
+      const bx = this.scratchTubeB.x;
+      const by = this.scratchTubeB.y;
+      const bz = this.scratchTubeB.z;
+
+      const rowBase = i * ringStride;
+      for (let j = 0; j <= BEAM_RADIAL; j += 1) {
+        const c = RING_COS[j]! * radius;
+        const s = RING_SIN[j]! * radius;
+        const idx = (rowBase + j) * 3;
+        arr[idx] = px + nx * c + bx * s;
+        arr[idx + 1] = py + ny * c + by * s;
+        arr[idx + 2] = pz + nz * c + bz * s;
+      }
+    }
+
+    posAttr.needsUpdate = true;
   }
 
   private scheduleTimer(fn: () => void, ms: number): void {
@@ -288,7 +417,7 @@ export class ArenaVfx {
     }
   }
 
-  /** Smooth 3D parabolic TubeGeometry beam animated via setDrawRange (zero per-frame CPU geometry rebuild). */
+  /** Smooth 3D parabolic pooled tube beam animated via setDrawRange (zero per-shot GPU buffer allocation). */
   launchParabolicBeam(
     start: THREE.Vector3,
     end: THREE.Vector3,
@@ -303,10 +432,10 @@ export class ArenaVfx {
     mid.y += arcLift ?? Math.max(3.6, Math.min(7.8, dist * 0.34 + 1.4));
 
     const curve = new THREE.QuadraticBezierCurve3(start.clone(), mid, end.clone());
-    const segments = 64;
-    const radialSegments = 6;
-    const geo = new THREE.TubeGeometry(curve, segments, radius, radialSegments, false);
-    const perSeg = radialSegments * 6;
+    const pooled = this.beamGeoPool.length > 0;
+    const geo = pooled ? this.beamGeoPool.pop()! : createReusableBeamGeometry();
+    this.fillBeamTubePositions(geo, curve, radius);
+    const perSeg = BEAM_RADIAL * 6;
     geo.setDrawRange(0, 0);
 
     const mat = makeAdditiveMat(hdrColor(colorHex, 3.1));
@@ -325,11 +454,12 @@ export class ArenaVfx {
     this.beams.push({
       curve,
       geo,
+      pooled,
       mat,
       headMat,
       head,
       group,
-      segments,
+      segments: BEAM_SEGMENTS,
       perSeg,
       tailLen,
       elapsed: 0,
@@ -407,23 +537,14 @@ export class ArenaVfx {
     );
   }
 
-  /** Explodes 3D crystal triangles directly from the destroyed resonator's real 3D bounding box. */
-  spawnShatterFromObject(object: THREE.Object3D, colorHex: number): void {
-    object.updateMatrixWorld(true);
-    this.scratchBox.setFromObject(object);
-    if (this.scratchBox.isEmpty()) return;
-
-    this.scratchBox.getCenter(this.scratchBoxCenter);
-    this.scratchBox.getSize(this.scratchBoxSize);
-    const total = this.maxShardsPerBurst;
-
-    for (let i = 0; i < total; i += 1) {
+  private emitShatterBatch(burst: PendingShatterBurst, count: number): void {
+    for (let i = 0; i < count; i += 1) {
       this.scratchVec.set(
-        this.scratchBox.min.x + Math.random() * Math.max(0.25, this.scratchBoxSize.x),
-        this.scratchBox.min.y + Math.random() * Math.max(0.25, this.scratchBoxSize.y),
-        this.scratchBox.min.z + Math.random() * Math.max(0.25, this.scratchBoxSize.z),
+        burst.minX + Math.random() * burst.sizeX,
+        burst.minY + Math.random() * burst.sizeY,
+        burst.minZ + Math.random() * burst.sizeZ,
       );
-      this.scratchDir.subVectors(this.scratchVec, this.scratchBoxCenter).setY(0);
+      this.scratchDir.set(this.scratchVec.x - burst.cx, 0, this.scratchVec.z - burst.cz);
       if (this.scratchDir.lengthSq() < 1e-5) {
         this.scratchDir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
       }
@@ -432,7 +553,7 @@ export class ArenaVfx {
 
       const isWhite = Math.random() < 0.28;
       this.scratchColor
-        .setHex(isWhite ? 0xffffff : colorHex)
+        .setHex(isWhite ? 0xffffff : burst.colorHex)
         .multiplyScalar(isWhite ? 3.0 : 1.65 + Math.random() * 1.35);
 
       this.spawnShard(
@@ -442,6 +563,37 @@ export class ArenaVfx {
         this.scratchColor,
         1.15 + Math.random() * 0.72,
       );
+    }
+  }
+
+  /** Explodes 3D crystal triangles directly from the destroyed resonator's real 3D bounding box. */
+  spawnShatterFromObject(object: THREE.Object3D, colorHex: number): void {
+    object.updateMatrixWorld(true);
+    this.scratchBox.setFromObject(object);
+    if (this.scratchBox.isEmpty()) return;
+
+    this.scratchBox.getCenter(this.scratchBoxCenter);
+    this.scratchBox.getSize(this.scratchBoxSize);
+    const total = this.maxShardsPerBurst;
+    const immediate = Math.min(total, SHARD_SPAWN_BUDGET_PER_FRAME);
+
+    const burst: PendingShatterBurst = {
+      minX: this.scratchBox.min.x,
+      minY: this.scratchBox.min.y,
+      minZ: this.scratchBox.min.z,
+      sizeX: Math.max(0.25, this.scratchBoxSize.x),
+      sizeY: Math.max(0.25, this.scratchBoxSize.y),
+      sizeZ: Math.max(0.25, this.scratchBoxSize.z),
+      cx: this.scratchBoxCenter.x,
+      cy: this.scratchBoxCenter.y,
+      cz: this.scratchBoxCenter.z,
+      colorHex,
+      remaining: total - immediate,
+    };
+
+    this.emitShatterBatch(burst, immediate);
+    if (burst.remaining > 0) {
+      this.pendingShatterBursts.push(burst);
     }
 
     const ringOrigin = this.scratchBoxCenter.clone().setY(this.scratchBox.min.y);
@@ -603,10 +755,30 @@ export class ArenaVfx {
       }
       if (b.elapsed >= b.maxTime) {
         this.root.remove(b.group);
-        b.geo.dispose();
+        if (b.pooled) {
+          b.geo.setDrawRange(0, 0);
+          this.beamGeoPool.push(b.geo);
+        } else {
+          b.geo.dispose();
+        }
         b.mat.dispose();
         b.headMat.dispose();
         this.beams.splice(i, 1);
+      }
+    }
+
+    // Drain budgeted shard bursts across 2–3 frames to avoid single-frame CPU spikes on shatter
+    if (this.pendingShatterBursts.length > 0 && dt > 0) {
+      let budget = SHARD_SPAWN_BUDGET_PER_FRAME;
+      while (budget > 0 && this.pendingShatterBursts.length > 0) {
+        const burst = this.pendingShatterBursts[0]!;
+        const count = Math.min(budget, burst.remaining);
+        this.emitShatterBatch(burst, count);
+        burst.remaining -= count;
+        budget -= count;
+        if (burst.remaining <= 0) {
+          this.pendingShatterBursts.shift();
+        }
       }
     }
 
@@ -730,11 +902,21 @@ export class ArenaVfx {
     this.flashes.length = 0;
 
     for (const b of this.beams) {
-      b.geo.dispose();
+      if (!b.pooled) {
+        b.geo.dispose();
+      } else {
+        this.beamGeoPool.push(b.geo);
+      }
       b.mat.dispose();
       b.headMat.dispose();
     }
     this.beams.length = 0;
+
+    for (const geo of this.beamGeoPool) {
+      geo.dispose();
+    }
+    this.beamGeoPool.length = 0;
+    this.pendingShatterBursts.length = 0;
 
     for (const p of this.pillars) {
       p.outerMat.dispose();

@@ -30,6 +30,84 @@ export function saveCameraViewMode(mode: CameraViewMode): void {
   }
 }
 
+export interface GyroParallaxOutput {
+  nx: number;
+  ny: number;
+  changed: boolean;
+}
+
+/**
+ * Low-pass + radial deadzone hysteresis filter for mobile deviceorientation events.
+ * Suppresses sub-degree MEMS gyroscope noise that causes thin neon lines to crawl at rest,
+ * while preserving smooth tilt parallax with zero jump when crossing the deadzone.
+ */
+export class GyroParallaxFilter {
+  private readonly deadzoneDeg: number;
+  private readonly alpha: number;
+  private readonly betaNeutralDeg: number;
+  private readonly spanDeg: number;
+
+  private initialized = false;
+  private filteredGamma = 0;
+  private filteredBeta = 42;
+  private committedGamma = 0;
+  private committedBeta = 42;
+  private readonly out: GyroParallaxOutput = { nx: 0, ny: 0, changed: false };
+
+  constructor(options: { deadzoneDeg?: number; alpha?: number; betaNeutralDeg?: number; spanDeg?: number } = {}) {
+    this.deadzoneDeg = Math.max(0, options.deadzoneDeg ?? 0.55);
+    this.alpha = THREE.MathUtils.clamp(options.alpha ?? 0.16, 0.01, 1);
+    this.betaNeutralDeg = options.betaNeutralDeg ?? 42;
+    this.spanDeg = Math.max(1, options.spanDeg ?? 26);
+  }
+
+  update(gammaDeg: number, betaDeg: number): GyroParallaxOutput {
+    if (!Number.isFinite(gammaDeg) || !Number.isFinite(betaDeg)) {
+      this.out.changed = false;
+      return this.out;
+    }
+
+    if (!this.initialized) {
+      this.initialized = true;
+      this.filteredGamma = gammaDeg;
+      this.filteredBeta = betaDeg;
+      this.committedGamma = gammaDeg;
+      this.committedBeta = betaDeg;
+      this.out.nx = THREE.MathUtils.clamp(this.committedGamma / this.spanDeg, -1, 1);
+      this.out.ny = THREE.MathUtils.clamp((this.committedBeta - this.betaNeutralDeg) / this.spanDeg, -1, 1);
+      this.out.changed = true;
+      return this.out;
+    }
+
+    this.filteredGamma += (gammaDeg - this.filteredGamma) * this.alpha;
+    this.filteredBeta += (betaDeg - this.filteredBeta) * this.alpha;
+
+    const dx = this.filteredGamma - this.committedGamma;
+    const dy = this.filteredBeta - this.committedBeta;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist <= this.deadzoneDeg) {
+      this.out.changed = false;
+      return this.out;
+    }
+
+    const pull = (dist - this.deadzoneDeg) / dist;
+    this.committedGamma += dx * pull;
+    this.committedBeta += dy * pull;
+    this.out.nx = THREE.MathUtils.clamp(this.committedGamma / this.spanDeg, -1, 1);
+    this.out.ny = THREE.MathUtils.clamp((this.committedBeta - this.betaNeutralDeg) / this.spanDeg, -1, 1);
+    this.out.changed = true;
+    return this.out;
+  }
+
+  reset(): void {
+    this.initialized = false;
+    this.out.nx = 0;
+    this.out.ny = 0;
+    this.out.changed = false;
+  }
+}
+
 export class CameraRig {
   readonly posCurrent = new THREE.Vector3(0, 22, 24);
   readonly lookCurrent = new THREE.Vector3(0, 0, 0);

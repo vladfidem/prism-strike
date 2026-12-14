@@ -194,12 +194,40 @@ export function releaseScanBadgeTexture(label: string): void {
   }
 }
 
-/** Pre-creates and pins the 3 standard scan badges for the lifetime of an ArenaScene. */
-export function prewarmScanBadgeTextures(anisotropy = 4): () => void {
+/** Uploads all cached scan badge textures to the GPU (including mipmaps) to avoid first-scan stalls. */
+export function reuploadScanBadgeTextures(renderer: THREE.WebGLRenderer): void {
+  if (typeof renderer.initTexture !== 'function') return;
+  const gl = renderer.getContext();
+  if (gl && typeof gl.isContextLost === 'function' && gl.isContextLost()) return;
+  for (const entry of scanBadgeCache.values()) {
+    renderer.initTexture(entry.texture);
+  }
+}
+
+/** Pre-creates, pins, and GPU-uploads the 3 standard scan badges for the lifetime of an ArenaScene. */
+export function prewarmScanBadgeTextures(anisotropy = 4, renderer?: THREE.WebGLRenderer): () => void {
+  const textures: THREE.CanvasTexture[] = [];
   for (const label of SCAN_BADGE_LABELS) {
-    acquireScanBadgeTexture(label, anisotropy);
+    textures.push(acquireScanBadgeTexture(label, anisotropy));
   }
   let released = false;
+
+  if (renderer && typeof renderer.initTexture === 'function') {
+    const uploadAll = () => {
+      if (released) return;
+      const gl = renderer.getContext();
+      if (gl && typeof gl.isContextLost === 'function' && gl.isContextLost()) return;
+      for (const tex of textures) {
+        renderer.initTexture(tex);
+      }
+    };
+    uploadAll();
+    // Re-upload after web fonts finish loading so crisp JetBrains Mono glyphs are already resident on GPU
+    if (typeof document !== 'undefined' && document.fonts?.ready && document.fonts.status !== 'loaded') {
+      void document.fonts.ready.then(uploadAll);
+    }
+  }
+
   return () => {
     if (released) return;
     released = true;

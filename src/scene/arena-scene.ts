@@ -37,7 +37,7 @@ import { ResolutionGovernor } from './resolution-governor';
 import { TILE_STEP, orientationToYaw } from './resonator-meshes';
 import { warmArenaShaders } from './shader-warmup';
 import { PlacementTray } from './placement-tray';
-import { prewarmScanBadgeTextures } from './textures';
+import { prewarmScanBadgeTextures, reuploadScanBadgeTextures } from './textures';
 import { ArenaVfx, type PopupTone } from './vfx';
 
 export type { CameraFocusMode, CameraViewMode, TurnFocusSide };
@@ -222,7 +222,7 @@ export class ArenaScene {
     this.enemyBoard = new BoardView('enemy', maxAniso);
     this.placementTray = new PlacementTray(captions.tray ?? 'RESONATORS', maxAniso);
     this.dragCarrier = new DragCarrier();
-    this.releaseScanBadgePrewarm = prewarmScanBadgeTextures(maxAniso);
+    this.releaseScanBadgePrewarm = prewarmScanBadgeTextures(maxAniso, this.renderer);
     this.scene.add(this.selfBoard.group, this.enemyBoard.group, this.placementTray.group, this.dragCarrier.group);
     this.layoutBoards(true);
 
@@ -1327,6 +1327,7 @@ export class ArenaScene {
     });
     this.currentDpr = pr;
     this.environment.rebuildEnvMap(this.renderer);
+    reuploadScanBadgeTextures(this.renderer);
     this.postFx.dispose();
     this.postFx = createPostFxRig(
       this.renderer,

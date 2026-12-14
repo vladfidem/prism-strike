@@ -104,4 +104,42 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
     expect(runFrames(fixed, 400, 35, FRAME_60)).toEqual([]);
     expect(fixed.getCurrentDpr()).toBe(3.0);
   });
+
+  it('detects steady 30Hz OS cap (iPhone Low Power Mode) when probe step-downs do not change cadence and restores DPR', () => {
+    const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
+    const FRAME_30 = 1000 / 30; // 33.33ms
+
+    // Warmup (2s) + 1.5s steady 30Hz -> probe step 1: 2.5 -> 2.25
+    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.25]);
+    // Warmup (2s) + 1.5s still rock-steady 30Hz -> probe step 2: 2.25 -> 2.0
+    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.0]);
+    // Warmup (2s) + 1.5s STILL rock-steady 30Hz despite -36% pixels -> detects external 30Hz cap & restores 2.5!
+    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.5]);
+    expect(gov.isExternalCap30Hz()).toBe(true);
+    expect(gov.getStatusLabel()).toBe('CAP30:2.50');
+
+    // Stays crisp (and can even step up toward ceiling) while rock-steady at 30Hz
+    const upInLpm = runFrames(gov, 270, FRAME_30, FRAME_60); // 2s warmup + 7s smooth 30Hz
+    expect(upInLpm).toEqual([2.75]);
+    expect(gov.getCurrentDpr()).toBe(2.75);
+
+    // Turning off Low Power Mode (frames jump back to 60Hz) clears CAP30 automatically
+    runFrames(gov, 10, FRAME_60, FRAME_60);
+    expect(gov.isExternalCap30Hz()).toBe(false);
+    expect(gov.getStatusLabel()).toMatch(/^WARM:|^AUTO:/);
+  });
+
+  it('does NOT misclassify VSync-quantized 60Hz GPU overload as 30Hz cap when lowering DPR restores 60fps', () => {
+    const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
+    const FRAME_30 = 1000 / 30;
+
+    // GPU overloaded at 2.5 and 2.25 (VSync quantized to 33.33ms) -> steps down to 2.0
+    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.25]);
+    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.0]);
+
+    // At 2.0 GPU finishes within 16.67ms -> rAF returns to 60fps; must NOT trigger CAP30!
+    runFrames(gov, 200, FRAME_60, FRAME_60);
+    expect(gov.isExternalCap30Hz()).toBe(false);
+    expect(gov.getCurrentDpr()).toBe(2.0);
+  });
 });

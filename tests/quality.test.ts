@@ -58,6 +58,7 @@ describe('quality profile detection and adaptive pixel budgets', () => {
     expect(auto.msaaSamples).toBe(2);
     expect(auto.maxFlashLights).toBe(2);
     expect(auto.staticGrain).toBe(true);
+    expect(auto.targetFpsCap).toBe(60);
 
     const high = resolveQualityProfile('high', IPHONE_ENV);
     expect(high.adaptive).toBe(false);
@@ -92,6 +93,7 @@ describe('quality profile detection and adaptive pixel budgets', () => {
     expect(auto.msaaSamples).toBe(4);
     expect(auto.maxFlashLights).toBe(4);
     expect(auto.staticGrain).toBe(false);
+    expect(auto.targetFpsCap).toBe(240);
 
     const med = resolveQualityProfile('medium', DESKTOP_RETINA_ENV);
     expect(med.adaptive).toBe(false);

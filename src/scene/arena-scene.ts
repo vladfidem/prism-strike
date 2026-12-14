@@ -1315,7 +1315,11 @@ export class ArenaScene {
 
     if (rawDtMs > 0) {
       this.perfMonitor.recordSample(rawDtMs);
-      const displayIntervalMs = 1000 / this.perfMonitor.getEstimatedRefreshHz();
+      const effectiveTargetHz = Math.min(
+        this.perfMonitor.getEstimatedRefreshHz(),
+        this.qualityProfile.targetFpsCap,
+      );
+      const displayIntervalMs = 1000 / Math.max(30, effectiveTargetHz);
       const nextDpr = this.governor.update(rawDtMs, displayIntervalMs, document.hidden);
       if (nextDpr !== null && nextDpr !== this.currentDpr) {
         this.applyRenderBufferSize(this.width, this.height, nextDpr);

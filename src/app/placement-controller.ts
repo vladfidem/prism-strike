@@ -26,6 +26,7 @@ export class PlacementController {
   player: PlayerIndex = 0;
   draftFleet: PlacedResonator[] = [];
   selectedType: ResonatorType | null = 'titan';
+  selectedSlotId: string | null = null;
   orientation: Orientation = 'h';
   hoverCoord: GridCoord | null = null;
 
@@ -43,15 +44,18 @@ export class PlacementController {
     this.draftFleet = [];
     this.orientation = 'h';
     this.selectedType = 'titan';
+    this.selectedSlotId = null;
     this.dragging = null;
     this.hoverCoord = null;
+    this.arena.cancelPlacementDrag();
     this.arena.syncPlacementBoard([], true);
-    this.arena.setPlacementSelectedType(this.selectedType);
+    this.arena.setPlacementSelectedType(this.selectedType, this.selectedSlotId);
     this.arena.setPlacementPreview(null);
   }
 
   cancelDrag(): void {
     this.dragging = null;
+    this.arena.cancelPlacementDrag();
   }
 
   isComplete(): boolean {
@@ -63,13 +67,28 @@ export class PlacementController {
     this.refreshPreview();
   }
 
-  selectBlueprint(type: ResonatorType): void {
+  selectBlueprint(type: ResonatorType, slotId?: string): void {
+    if (!this.isInteractive()) return;
     this.sound.unlock();
+    const bp = this.resolveAvailableBlueprint(type, slotId);
+    if (!bp) return;
     this.sound.playPick();
-    this.selectedType = type;
-    this.arena.setPlacementSelectedType(type);
+    this.selectedType = bp.type;
+    this.selectedSlotId = slotId ? bp.id : null;
+    this.arena.setPlacementSelectedType(this.selectedType, this.selectedSlotId);
     this.refreshPreview();
     this.onChanged();
+  }
+
+  private resolveAvailableBlueprint(
+    type: ResonatorType,
+    slotId?: string,
+  ): { id: string; type: ResonatorType; size: number } | null {
+    const usedIds = new Set(this.draftFleet.map((r) => r.id));
+    if (slotId) {
+      return ALL_BLUEPRINTS.find((b) => b.id === slotId && b.type === type && !usedIds.has(b.id)) ?? null;
+    }
+    return ALL_BLUEPRINTS.find((b) => b.type === type && !usedIds.has(b.id)) ?? null;
   }
 
   private nextAvailableBlueprint(preferred: ResonatorType | null): { id: string; type: ResonatorType; size: number } | null {
@@ -103,6 +122,10 @@ export class PlacementController {
       };
     }
     if (!this.selectedType) return null;
+    if (this.selectedSlotId) {
+      const exact = this.resolveAvailableBlueprint(this.selectedType, this.selectedSlotId);
+      if (exact) return { id: exact.id, type: exact.type, size: exact.size };
+    }
     const bp = this.nextAvailableBlueprint(this.selectedType);
     return bp ? { id: bp.id, type: bp.type, size: bp.size } : null;
   }
@@ -150,20 +173,29 @@ export class PlacementController {
         valid,
       },
       didRotate,
+      Boolean(this.dragging),
     );
   }
 
-  startTrayDrag(type: ResonatorType): void {
+  startTrayDrag(type: ResonatorType, slotId?: string): void {
     if (!this.isInteractive()) return;
     this.sound.unlock();
-    const bp = this.nextAvailableBlueprint(type);
+    const bp = this.resolveAvailableBlueprint(type, slotId);
     if (!bp) return;
     this.sound.playPick();
-    this.selectedType = type;
+    this.selectedType = bp.type;
+    this.selectedSlotId = slotId ? bp.id : null;
     this.dragging = { id: bp.id, type: bp.type, size: bp.size, origin: null };
-    this.arena.setPlacementSelectedType(type);
+    this.arena.setPlacementSelectedType(this.selectedType, this.selectedSlotId);
     this.arena.syncPlacementBoard(this.draftFleet, true, bp.id);
-    this.arena.startExternalDrag();
+    this.arena.beginPlacementDrag({
+      id: bp.id,
+      type: bp.type,
+      size: bp.size,
+      orientation: this.orientation,
+      source: 'tray',
+    });
+    this.refreshPreview();
     this.onChanged();
   }
 
@@ -181,6 +213,14 @@ export class PlacementController {
     this.orientation = existing.orientation;
     this.draftFleet = this.draftFleet.filter((r) => r.id !== existing.id);
     this.arena.syncPlacementBoard(this.draftFleet, true, existing.id);
+    this.arena.beginPlacementDrag({
+      id: existing.id,
+      type: existing.type,
+      size: existing.size,
+      orientation: existing.orientation,
+      source: 'board',
+      origin: existing,
+    });
     this.refreshPreview();
     return true;
   }
@@ -189,6 +229,7 @@ export class PlacementController {
     const active = this.dragging;
     this.dragging = null;
     if (!active || !this.isInteractive()) {
+      this.arena.cancelPlacementDrag();
       this.arena.setPlacementPreview(null);
       return;
     }
@@ -206,10 +247,12 @@ export class PlacementController {
       if (canPlaceResonator(this.draftFleet, candidate)) {
         this.draftFleet.push(candidate);
         this.arena.syncPlacementBoard(this.draftFleet);
+        this.arena.endPlacementDrag({ outcome: 'placed', resonator: candidate });
         this.arena.pulsePlacementCells(getResonatorCells(candidate));
         this.sound.playPlace();
+        this.selectedSlotId = null;
         this.selectedType = this.pickNextSelectedType(active.type);
-        this.arena.setPlacementSelectedType(this.selectedType);
+        this.arena.setPlacementSelectedType(this.selectedType, this.selectedSlotId);
         this.refreshPreview();
         this.onChanged();
         return;
@@ -219,9 +262,13 @@ export class PlacementController {
 
     if (active.origin) {
       this.draftFleet.push(active.origin);
+      this.arena.syncPlacementBoard(this.draftFleet);
+      this.arena.endPlacementDrag({ outcome: 'return-board', resonator: active.origin });
+    } else {
+      this.arena.syncPlacementBoard(this.draftFleet);
+      this.arena.endPlacementDrag({ outcome: 'return-tray', slotId: active.id });
     }
-    this.arena.syncPlacementBoard(this.draftFleet);
-    this.arena.setPlacementSelectedType(this.selectedType);
+    this.arena.setPlacementSelectedType(this.selectedType, this.selectedSlotId);
     this.refreshPreview();
     this.onChanged();
   }
@@ -249,8 +296,9 @@ export class PlacementController {
       this.arena.syncPlacementBoard(this.draftFleet);
       this.arena.pulsePlacementCells(getResonatorCells(candidate));
       this.sound.playPlace();
+      this.selectedSlotId = null;
       this.selectedType = this.pickNextSelectedType(piece.type);
-      this.arena.setPlacementSelectedType(this.selectedType);
+      this.arena.setPlacementSelectedType(this.selectedType, this.selectedSlotId);
       this.refreshPreview();
       this.onChanged();
     } else {
@@ -289,6 +337,9 @@ export class PlacementController {
     }
     this.orientation = this.orientation === 'h' ? 'v' : 'h';
     this.sound.playRotate();
+    if (this.dragging) {
+      this.arena.updatePlacementDragOrientation(this.orientation);
+    }
     this.refreshPreview(true);
     this.onChanged();
   }
@@ -298,9 +349,11 @@ export class PlacementController {
     this.sound.unlock();
     this.draftFleet = generateRandomFleet();
     this.selectedType = null;
+    this.selectedSlotId = null;
     this.dragging = null;
+    this.arena.cancelPlacementDrag();
     this.arena.syncPlacementBoard(this.draftFleet, false);
-    this.arena.setPlacementSelectedType(null);
+    this.arena.setPlacementSelectedType(null, null);
     for (const r of this.draftFleet) {
       this.arena.pulsePlacementCells(getResonatorCells(r));
     }
@@ -313,9 +366,11 @@ export class PlacementController {
     if (!this.isInteractive()) return;
     this.draftFleet = [];
     this.selectedType = RESONATOR_CATALOG[0]!.type;
+    this.selectedSlotId = null;
     this.dragging = null;
+    this.arena.cancelPlacementDrag();
     this.arena.syncPlacementBoard([], true);
-    this.arena.setPlacementSelectedType(this.selectedType);
+    this.arena.setPlacementSelectedType(this.selectedType, this.selectedSlotId);
     this.sound.playRotate();
     this.refreshPreview();
     this.onChanged();

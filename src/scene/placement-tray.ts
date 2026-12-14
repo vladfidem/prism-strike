@@ -52,7 +52,9 @@ export class PlacementTray {
   private shown = 0;
   private showGoal = 0;
   private selectedType: ResonatorType | null = 'titan';
+  private selectedSlotId: string | null = null;
   private hoveredSlotId: string | null = null;
+  private returningSlotId: string | null = null;
 
   constructor(caption: string, anisotropy = 4) {
     this.anisotropy = anisotropy;
@@ -185,25 +187,59 @@ export class PlacementTray {
     return this.group.visible && this.shown > 0.82;
   }
 
-  setSelectedType(type: ResonatorType | null): void {
+  setSelectedType(type: ResonatorType | null, slotId: string | null = null): void {
     this.selectedType = type;
+    this.selectedSlotId = slotId;
   }
 
   setHoveredSlot(slotId: string | null): void {
     this.hoveredSlotId = slotId;
   }
 
+  getSlotWorldPosition(slotId: string, out: THREE.Vector3): boolean {
+    const slot = this.slots.find((s) => s.id === slotId);
+    if (!slot) return false;
+    this.group.updateMatrixWorld();
+    out.copy(slot.offset);
+    this.group.localToWorld(out);
+    return true;
+  }
+
+  setReturningSlot(slotId: string | null, bounceOnClear = false): void {
+    const prevId = this.returningSlotId;
+    this.returningSlotId = slotId;
+    if (prevId && prevId !== slotId) {
+      const prev = this.slots.find((s) => s.id === prevId);
+      if (prev && !prev.placed) {
+        prev.handle.group.visible = true;
+        if (bounceOnClear) {
+          prev.handle.triggerPlaceBounce();
+        }
+      }
+    }
+    if (slotId) {
+      const next = this.slots.find((s) => s.id === slotId);
+      if (next) {
+        next.handle.group.visible = false;
+      }
+    }
+  }
+
   syncPlacedFleet(placed: PlacedResonator[], draggingId: string | null = null): void {
     const usedIds = new Set(placed.map((r) => r.id));
     if (draggingId) usedIds.add(draggingId);
+    if (this.returningSlotId && usedIds.has(this.returningSlotId)) {
+      this.returningSlotId = null;
+    }
 
     for (const slot of this.slots) {
       const nowPlaced = usedIds.has(slot.id);
-      if (slot.placed && !nowPlaced) {
+      const isReturning = slot.id === this.returningSlotId;
+      if (slot.placed && !nowPlaced && !isReturning) {
         slot.handle.triggerPlaceBounce();
       }
       slot.placed = nowPlaced;
-      slot.handle.group.visible = !nowPlaced;
+      slot.handle.group.visible = !nowPlaced && !isReturning;
       slot.hitMesh.visible = !nowPlaced;
     }
   }
@@ -233,7 +269,9 @@ export class PlacementTray {
     this.group.scale.setScalar(0.65 + 0.35 * this.shown);
 
     for (const slot of this.slots) {
-      const isSelected = !slot.placed && slot.type === this.selectedType;
+      const isSelected =
+        !slot.placed &&
+        (this.selectedSlotId !== null ? slot.id === this.selectedSlotId : slot.type === this.selectedType);
       const isHovered = !slot.placed && slot.id === this.hoveredSlotId;
 
       if (slot.placed) {

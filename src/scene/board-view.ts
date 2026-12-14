@@ -312,6 +312,28 @@ export class BoardView {
     return this.group.localToWorld(local);
   }
 
+  getResonatorWorldPosition(
+    spec: { row: number; col: number; size: number; orientation: Orientation },
+    out: THREE.Vector3,
+    yOffset = 0,
+  ): THREE.Vector3 {
+    this.group.updateMatrixWorld();
+    const center = resonatorCenterLocal(spec.row, spec.col, spec.size, spec.orientation);
+    out.set(center.x, yOffset, center.z);
+    return this.group.localToWorld(out);
+  }
+
+  seedResonatorPose(id: string, worldPos: THREE.Vector3, yaw: number): void {
+    const entry = this.resonators.get(id);
+    if (!entry) return;
+    this.group.updateMatrixWorld();
+    this.scratchPos.copy(worldPos);
+    this.group.worldToLocal(this.scratchPos);
+    entry.handle.group.position.copy(this.scratchPos);
+    entry.handle.currentYaw = yaw;
+    entry.handle.pivot.rotation.y = yaw;
+  }
+
   localToGrid(localPoint: THREE.Vector3): GridCoord | null {
     const halfSpan = (BOARD_SIZE * TILE_STEP) / 2;
     const col = Math.floor((localPoint.x + halfSpan) / TILE_STEP);
@@ -739,6 +761,7 @@ export class BoardView {
   setPlacementPreview(
     spec: { type: ResonatorType; size: number; row: number; col: number; orientation: Orientation; valid: boolean } | null,
     didRotate = false,
+    hideMesh = false,
   ): void {
     this.clearHighlights();
     if (!spec) {
@@ -763,6 +786,15 @@ export class BoardView {
       if (changed) {
         tile.velocityY = Math.max(tile.velocityY, spec.valid ? 4.2 : 2.1);
       }
+    }
+
+    if (hideMesh) {
+      if (this.previewHandle) {
+        this.previewLayer.remove(this.previewHandle.group);
+        this.previewHandle.dispose();
+        this.previewHandle = null;
+      }
+      return;
     }
 
     const mode = spec.valid ? 'valid' : 'invalid';

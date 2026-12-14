@@ -107,6 +107,7 @@ export interface HudActions {
 export class HudView {
   private lastHtml = '';
   private patchedZoom: number | null = null;
+  private pendingBlueprintDrag: { type: ResonatorType; pointerId: number; x: number; y: number } | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -118,6 +119,9 @@ export class HudView {
     this.root.addEventListener('submit', this.onSubmit);
     this.root.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointerdown', this.onWindowPointerDown);
+    window.addEventListener('pointermove', this.onWindowPointerMove);
+    window.addEventListener('pointerup', this.onWindowPointerEnd);
+    window.addEventListener('pointercancel', this.onWindowPointerEnd);
   }
 
   /** Targeted DOM patch for zoom readout & buttons without rebuilding the entire HUD. */
@@ -340,7 +344,23 @@ export class HudView {
     if (!btn || btn.disabled) return;
     const type = btn.dataset.blueprint as ResonatorType | undefined;
     if (type) {
-      this.actions.onDragBlueprintStart(type);
+      this.pendingBlueprintDrag = { type, pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+    }
+  };
+
+  private onWindowPointerMove = (e: PointerEvent): void => {
+    const pending = this.pendingBlueprintDrag;
+    if (!pending || e.pointerId !== pending.pointerId) return;
+    const threshold = e.pointerType === 'touch' ? 9 : 7;
+    if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) >= threshold) {
+      this.pendingBlueprintDrag = null;
+      this.actions.onDragBlueprintStart(pending.type);
+    }
+  };
+
+  private onWindowPointerEnd = (e: PointerEvent): void => {
+    if (this.pendingBlueprintDrag && e.pointerId === this.pendingBlueprintDrag.pointerId) {
+      this.pendingBlueprintDrag = null;
     }
   };
 
@@ -382,5 +402,8 @@ export class HudView {
     this.root.removeEventListener('submit', this.onSubmit);
     this.root.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointerdown', this.onWindowPointerDown);
+    window.removeEventListener('pointermove', this.onWindowPointerMove);
+    window.removeEventListener('pointerup', this.onWindowPointerEnd);
+    window.removeEventListener('pointercancel', this.onWindowPointerEnd);
   }
 }

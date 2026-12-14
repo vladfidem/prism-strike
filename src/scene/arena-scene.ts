@@ -22,6 +22,7 @@ import {
   type TurnFocusSide,
 } from './camera-rig';
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
+import { DragCarrier } from './drag-carrier';
 import { setNeonTubeViewportHeight } from './neon-tube';
 import { PerfMonitor } from './perf-monitor';
 import { createPostFxRig, type PostFxRig } from './post-fx';
@@ -33,7 +34,7 @@ import {
   type ResolvedQualityProfile,
 } from './quality';
 import { ResolutionGovernor } from './resolution-governor';
-import { TILE_STEP } from './resonator-meshes';
+import { TILE_STEP, orientationToYaw } from './resonator-meshes';
 import { warmArenaShaders } from './shader-warmup';
 import { PlacementTray } from './placement-tray';
 import { prewarmScanBadgeTextures } from './textures';
@@ -41,14 +42,30 @@ import { ArenaVfx, type PopupTone } from './vfx';
 
 export type { CameraFocusMode, CameraViewMode, TurnFocusSide };
 
+export interface PlacementDragStartSpec {
+  id: string;
+  type: ResonatorType;
+  size: number;
+  orientation: Orientation;
+  source: 'tray' | 'board';
+  origin?: PlacedResonator | null;
+}
+
+export type PlacementDragEndSpec =
+  | { outcome: 'placed'; resonator: PlacedResonator }
+  | { outcome: 'return-tray'; slotId: string }
+  | { outcome: 'return-board'; resonator: PlacedResonator }
+  | { outcome: 'cancel' };
+
 export interface ArenaCallbacks {
   onCellHover: (side: BoardSide | null, coord: GridCoord | null) => void;
   onCellClick: (side: BoardSide, coord: GridCoord, pointerType: string) => void;
   onCellRightClick: (side: BoardSide, coord: GridCoord) => void;
   onPlacementDragStart: (coord: GridCoord) => boolean;
   onPlacementDragEnd: (coord: GridCoord | null) => void;
-  onTraySelect?: (type: ResonatorType) => void;
-  onTrayDragStart?: (type: ResonatorType) => void;
+  onPlacementDragRotate?: () => void;
+  onTraySelect?: (type: ResonatorType, slotId: string) => void;
+  onTrayDragStart?: (type: ResonatorType, slotId: string) => void;
   onZoomChange?: (zoom: number) => void;
 }
 
@@ -62,6 +79,7 @@ export class ArenaScene {
   private readonly selfBoard: BoardView;
   private readonly enemyBoard: BoardView;
   private readonly placementTray: PlacementTray;
+  private readonly dragCarrier: DragCarrier;
   private readonly vfx: ArenaVfx;
   private readonly perfMonitor: PerfMonitor;
   private readonly governor: ResolutionGovernor;
@@ -81,9 +99,14 @@ export class ArenaScene {
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
+  private readonly dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.68);
   private readonly scratchSelfTarget = new THREE.Vector3();
   private readonly scratchEnemyTarget = new THREE.Vector3();
   private readonly scratchTrayTarget = new THREE.Vector3();
+  private readonly scratchDragPoint = new THREE.Vector3();
+  private readonly scratchStartWorld = new THREE.Vector3();
+  private readonly scratchSnapWorld = new THREE.Vector3();
+  private readonly scratchCarrierPose = new THREE.Vector3();
   private readonly pendingTimers = new Set<number>();
 
   private width: number;
@@ -110,9 +133,10 @@ export class ArenaScene {
   private pointerDownPos: { x: number; y: number } | null = null;
   private pointerDownSide: BoardSide | null = null;
   private pointerDownCoord: GridCoord | null = null;
-  private pointerDownTrayType: ResonatorType | null = null;
+  private pointerDownTraySlot: { id: string; type: ResonatorType } | null = null;
   private isDraggingPlacement = false;
   private externalDragging = false;
+  private lastPointerClient: { x: number; y: number } | null = null;
   private latestHoverSide: BoardSide | null = null;
   private latestHoverCoord: GridCoord | null = null;
 
@@ -189,12 +213,13 @@ export class ArenaScene {
 
     const maxAniso = Math.min(this.qualityProfile.maxAnisotropy, this.renderer.capabilities.getMaxAnisotropy());
 
-    // Dual floating matrices + physical 3D placement staging tray
+    // Dual floating matrices + physical 3D placement staging tray + lifted 3D drag carrier
     this.selfBoard = new BoardView('self', maxAniso);
     this.enemyBoard = new BoardView('enemy', maxAniso);
     this.placementTray = new PlacementTray(captions.tray ?? 'RESONATORS', maxAniso);
+    this.dragCarrier = new DragCarrier();
     this.releaseScanBadgePrewarm = prewarmScanBadgeTextures(maxAniso);
-    this.scene.add(this.selfBoard.group, this.enemyBoard.group, this.placementTray.group);
+    this.scene.add(this.selfBoard.group, this.enemyBoard.group, this.placementTray.group, this.dragCarrier.group);
     this.layoutBoards(true);
 
     this.vfx = new ArenaVfx(this.scene, popupContainer, this.qualityProfile.maxFlashLights);
@@ -302,6 +327,9 @@ export class ArenaScene {
 
   setFocusMode(mode: CameraFocusMode): void {
     this.focusMode = mode;
+    if (mode !== 'placement') {
+      this.cancelPlacementDrag();
+    }
     const prevZoom = this.cameraRig.getTargetZoom();
     this.cameraRig.setFocusMode(mode);
     this.layoutBoards(false);
@@ -403,8 +431,8 @@ export class ArenaScene {
     this.placementTray.setCaption(trayCaption);
   }
 
-  setPlacementSelectedType(type: ResonatorType | null): void {
-    this.placementTray.setSelectedType(type);
+  setPlacementSelectedType(type: ResonatorType | null, slotId: string | null = null): void {
+    this.placementTray.setSelectedType(type, slotId);
   }
 
   flashVictory(): void {
@@ -505,8 +533,24 @@ export class ArenaScene {
   setPlacementPreview(
     spec: { type: ResonatorType; size: number; row: number; col: number; orientation: Orientation; valid: boolean } | null,
     didRotate = false,
+    hideMesh = false,
   ): void {
-    this.selfBoard.setPlacementPreview(spec, didRotate);
+    this.selfBoard.setPlacementPreview(spec, didRotate, hideMesh);
+    if (this.dragCarrier.isDragging()) {
+      if (spec) {
+        this.selfBoard.getResonatorWorldPosition(spec, this.scratchSnapWorld, 0);
+        this.dragCarrier.setBoardSnap(
+          {
+            worldPos: this.scratchSnapWorld,
+            orientation: spec.orientation,
+            valid: spec.valid,
+          },
+          didRotate,
+        );
+      } else {
+        this.dragCarrier.setBoardSnap(null);
+      }
+    }
   }
 
   triggerSelfResonatorReject(id: string): void {
@@ -536,9 +580,76 @@ export class ArenaScene {
     this.selfBoard.setGhostCursor(coord, size);
   }
 
-  startExternalDrag(): void {
+  beginPlacementDrag(spec: PlacementDragStartSpec): void {
+    this.placementTray.setReturningSlot(null, false);
     this.externalDragging = true;
     this.isDraggingPlacement = true;
+
+    let startYaw = 0;
+    let hasStart = false;
+    if (spec.source === 'board' && spec.origin) {
+      this.selfBoard.getResonatorWorldPosition(spec.origin, this.scratchStartWorld, 0);
+      startYaw = orientationToYaw(spec.origin.orientation);
+      hasStart = true;
+    } else {
+      hasStart = this.placementTray.getSlotWorldPosition(spec.id, this.scratchStartWorld);
+      startYaw = 0;
+    }
+
+    let initialTarget: THREE.Vector3 | null = null;
+    if (this.lastPointerClient && this.raycastDragPlane(this.lastPointerClient.x, this.lastPointerClient.y, this.scratchDragPoint)) {
+      initialTarget = this.scratchDragPoint;
+    }
+    if (!hasStart) {
+      if (initialTarget) {
+        this.scratchStartWorld.set(initialTarget.x, 0, initialTarget.z);
+      } else {
+        this.scratchStartWorld.set(0, 0, 0);
+      }
+    }
+
+    this.dragCarrier.start({
+      id: spec.id,
+      type: spec.type,
+      size: spec.size,
+      orientation: spec.orientation,
+      startWorldPos: this.scratchStartWorld,
+      startYaw,
+      initialTargetWorldPos: initialTarget,
+    });
+  }
+
+  updatePlacementDragOrientation(orientation: Orientation): void {
+    this.dragCarrier.setOrientation(orientation, true);
+  }
+
+  endPlacementDrag(spec: PlacementDragEndSpec): void {
+    if (spec.outcome === 'return-tray') {
+      if (
+        this.dragCarrier.isDragging() &&
+        this.placementTray.getSlotWorldPosition(spec.slotId, this.scratchStartWorld)
+      ) {
+        this.placementTray.setReturningSlot(spec.slotId, false);
+        this.dragCarrier.startReturnToTray(spec.slotId, this.scratchStartWorld);
+      } else {
+        this.dragCarrier.clear();
+        this.placementTray.setReturningSlot(null, false);
+      }
+      return;
+    }
+
+    const pose = this.dragCarrier.getCurrentPose(this.scratchCarrierPose);
+    this.dragCarrier.clear();
+    this.placementTray.setReturningSlot(null, false);
+
+    if (pose.active && (spec.outcome === 'placed' || spec.outcome === 'return-board')) {
+      this.selfBoard.seedResonatorPose(spec.resonator.id, this.scratchCarrierPose, pose.yaw);
+    }
+  }
+
+  cancelPlacementDrag(): void {
+    this.dragCarrier.clear();
+    this.placementTray.setReturningSlot(null, false);
   }
 
   /** Pre-builds shattered hologram geometry before projectile impact to keep destruction frames smooth. */
@@ -723,6 +834,19 @@ export class ArenaScene {
     return { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
   }
 
+  private raycastDragPlane(clientX: number, clientY: number, out: THREE.Vector3): boolean {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hit = this.raycaster.ray.intersectPlane(this.dragPlane, out);
+    if (!hit) return false;
+    out.x = THREE.MathUtils.clamp(out.x, -18, 18);
+    out.z = THREE.MathUtils.clamp(out.z, -14, 14);
+    return true;
+  }
+
   private raycastTray(clientX: number, clientY: number): { id: string; type: ResonatorType } | null {
     if (!this.placementTray.isInteractable()) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -756,7 +880,7 @@ export class ArenaScene {
     this.pointerDownPos = null;
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
-    this.pointerDownTrayType = null;
+    this.pointerDownTraySlot = null;
     this.lastHoveredKey = '';
     this.latestHoverSide = null;
     this.latestHoverCoord = null;
@@ -774,12 +898,13 @@ export class ArenaScene {
     this.pointerDownPos = null;
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
-    this.pointerDownTrayType = null;
+    this.pointerDownTraySlot = null;
     this.lastPanPos = null;
     this.panPointerId = null;
   }
 
   private onPointerMove(e: PointerEvent): void {
+    this.lastPointerClient = { x: e.clientX, y: e.clientY };
     if (this.activePointers.has(e.pointerId)) {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.isPinching) {
@@ -821,11 +946,11 @@ export class ArenaScene {
       const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
       const dragThreshold = e.pointerType === 'touch' ? 9 : 7;
       if (moved >= dragThreshold) {
-        if (this.pointerDownTrayType) {
-          const tType = this.pointerDownTrayType;
-          this.pointerDownTrayType = null;
+        if (this.pointerDownTraySlot) {
+          const traySlot = this.pointerDownTraySlot;
+          this.pointerDownTraySlot = null;
           this.isDraggingPlacement = true;
-          this.callbacks.onTrayDragStart?.(tType);
+          this.callbacks.onTrayDragStart?.(traySlot.type, traySlot.id);
         } else if (this.pointerDownSide === 'self' && this.pointerDownCoord) {
           this.isDraggingPlacement = this.callbacks.onPlacementDragStart(this.pointerDownCoord);
         } else if (this.pointerDownSide === null && this.cameraRig.canPan()) {
@@ -833,6 +958,10 @@ export class ArenaScene {
           return;
         }
       }
+    }
+
+    if (this.dragCarrier.isDragging() && this.raycastDragPlane(e.clientX, e.clientY, this.scratchDragPoint)) {
+      this.dragCarrier.setCursorWorldPoint(this.scratchDragPoint);
     }
 
     const overCanvas = e.target === this.renderer.domElement || this.isDraggingPlacement;
@@ -866,6 +995,7 @@ export class ArenaScene {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    this.lastPointerClient = { x: e.clientX, y: e.clientY };
     if (e.pointerType === 'touch') {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.activePointers.size >= 2) {
@@ -892,7 +1022,7 @@ export class ArenaScene {
     const trayHit = this.raycastTray(e.clientX, e.clientY);
     if (trayHit) {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
-      this.pointerDownTrayType = trayHit.type;
+      this.pointerDownTraySlot = trayHit;
       this.pointerDownSide = null;
       this.pointerDownCoord = null;
       return;
@@ -903,7 +1033,7 @@ export class ArenaScene {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.pointerDownSide = hit.side;
       this.pointerDownCoord = hit.coord;
-      this.pointerDownTrayType = null;
+      this.pointerDownTraySlot = null;
       this.latestHoverSide = hit.side;
       this.latestHoverCoord = hit.coord;
       return;
@@ -913,7 +1043,7 @@ export class ArenaScene {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.pointerDownSide = null;
       this.pointerDownCoord = null;
-      this.pointerDownTrayType = null;
+      this.pointerDownTraySlot = null;
     }
   }
 
@@ -948,19 +1078,19 @@ export class ArenaScene {
       this.pointerDownPos = null;
       this.pointerDownSide = null;
       this.pointerDownCoord = null;
-      this.pointerDownTrayType = null;
+      this.pointerDownTraySlot = null;
       this.lastPanPos = null;
       this.renderer.domElement.style.cursor = 'crosshair';
       this.callbacks.onPlacementDragEnd(dropCoord);
       return;
     }
 
-    if (e.button === 0 && this.pointerDownTrayType) {
-      const clickedType = this.pointerDownTrayType;
-      this.pointerDownTrayType = null;
+    if (e.button === 0 && this.pointerDownTraySlot) {
+      const clickedSlot = this.pointerDownTraySlot;
+      this.pointerDownTraySlot = null;
       this.pointerDownPos = null;
       this.lastPanPos = null;
-      this.callbacks.onTraySelect?.(clickedType);
+      this.callbacks.onTraySelect?.(clickedSlot.type, clickedSlot.id);
       return;
     }
 
@@ -978,7 +1108,7 @@ export class ArenaScene {
     this.pointerDownPos = null;
     this.pointerDownSide = null;
     this.pointerDownCoord = null;
-    this.pointerDownTrayType = null;
+    this.pointerDownTraySlot = null;
     this.lastPanPos = null;
   }
 
@@ -1011,6 +1141,10 @@ export class ArenaScene {
 
   private onContextMenu(e: MouseEvent): void {
     e.preventDefault();
+    if (this.isDraggingPlacement) {
+      this.callbacks.onPlacementDragRotate?.();
+      return;
+    }
     const hit = this.raycastBoards(e.clientX, e.clientY);
     if (hit) {
       this.callbacks.onCellRightClick(hit.side, hit.coord);
@@ -1208,6 +1342,10 @@ export class ArenaScene {
     this.selfBoard.update(this.simTime, simDt, realDt, this.reducedMotion);
     this.enemyBoard.update(this.simTime, simDt, realDt, this.reducedMotion);
     this.placementTray.update(this.simTime, simDt, realDt, this.reducedMotion);
+    const dragRes = this.dragCarrier.update(this.simTime, simDt, realDt, this.reducedMotion);
+    if (dragRes.arrivedReturnSlotId) {
+      this.placementTray.setReturningSlot(null, true);
+    }
     this.vfx.update(simDt, realDt);
     this.postFx.update(this.simTime, realDt);
 
@@ -1265,6 +1403,7 @@ export class ArenaScene {
     this.selfBoard.dispose();
     this.enemyBoard.dispose();
     this.placementTray.dispose();
+    this.dragCarrier.dispose();
     this.releaseScanBadgePrewarm();
     this.environment.dispose();
     this.vfx.dispose();

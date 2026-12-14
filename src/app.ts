@@ -102,8 +102,9 @@ export class PrismStrikeApp {
         onCellRightClick: (side, coord) => this.handleCellRightClick(side, coord),
         onPlacementDragStart: (coord) => this.placement.startBoardDrag(coord),
         onPlacementDragEnd: (coord) => this.placement.endDrag(coord),
-        onTraySelect: (type) => this.placement.selectBlueprint(type),
-        onTrayDragStart: (type) => this.placement.startTrayDrag(type),
+        onPlacementDragRotate: () => this.placement.rotateActive(false),
+        onTraySelect: (type, slotId) => this.placement.selectBlueprint(type, slotId),
+        onTrayDragStart: (type, slotId) => this.placement.startTrayDrag(type, slotId),
         onZoomChange: (zoom) => {
           const rounded = Math.round(zoom * 100) / 100;
           if (rounded !== this.zoomLevel) {

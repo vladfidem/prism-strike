@@ -9,7 +9,22 @@ import {
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_MSG_BYTES = 64 * 1024;
-const RECONNECT_GRACE_MS = 25_000;
+export const RECONNECT_GRACE_MS = 25_000;
+export const IDLE_ROOM_TTL_MS = 15 * 60_000;
+
+export function computeNextAlarmTime(room) {
+  const candidates = [];
+  if (Array.isArray(room?.disconnectDeadlines)) {
+    for (const d of room.disconnectDeadlines) {
+      if (typeof d === 'number') candidates.push(d);
+    }
+  }
+  if (typeof room?.idleExpiresAt === 'number') {
+    candidates.push(room.idleExpiresAt);
+  }
+  if (candidates.length === 0) return null;
+  return Math.min(...candidates);
+}
 
 function jsonResponse(data, init = {}) {
   return new Response(JSON.stringify(data), {
@@ -154,13 +169,16 @@ export class PrismRoom extends DurableObject {
   }
 
   async scheduleNextDeadlineAlarm(room) {
-    const deadlines = room.disconnectDeadlines.filter((d) => typeof d === 'number');
-    if (deadlines.length === 0) {
+    const earliest = computeNextAlarmTime(room);
+    if (earliest === null) {
       await this.ctx.storage.deleteAlarm();
       return;
     }
-    const earliest = Math.min(...deadlines);
     await this.ctx.storage.setAlarm(earliest);
+  }
+
+  touchIdleExpiry(room) {
+    room.idleExpiresAt = Date.now() + IDLE_ROOM_TTL_MS;
   }
 
   async fetch(request) {
@@ -181,9 +199,11 @@ export class PrismRoom extends DurableObject {
         tokens: [token, null],
         disconnectDeadlines: [null, null],
         rematch: [false, false],
+        idleExpiresAt: Date.now() + IDLE_ROOM_TTL_MS,
         match: createMatchState({ mode: 'lan', overdriveEnabled, quickBattle: false }),
       };
       await this.saveRoom(room);
+      await this.scheduleNextDeadlineAlarm(room);
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
@@ -236,6 +256,7 @@ export class PrismRoom extends DurableObject {
       room.tokens[openSlot] = token;
       room.disconnectDeadlines[openSlot] = null;
       room.rematch = [false, false];
+      this.touchIdleExpiry(room);
       await this.saveRoom(room);
       await this.scheduleNextDeadlineAlarm(room);
 
@@ -272,6 +293,7 @@ export class PrismRoom extends DurableObject {
         }
       }
       room.disconnectDeadlines[slot] = null;
+      this.touchIdleExpiry(room);
       await this.saveRoom(room);
       await this.scheduleNextDeadlineAlarm(room);
 
@@ -338,7 +360,9 @@ export class PrismRoom extends DurableObject {
         sendJson(ws, { type: 'error', reason: res.reason });
         return;
       }
+      this.touchIdleExpiry(room);
       await this.saveRoom(room);
+      await this.scheduleNextDeadlineAlarm(room);
       this.broadcastState(room);
       return;
     }
@@ -353,7 +377,9 @@ export class PrismRoom extends DurableObject {
         sendJson(ws, { type: 'error', reason: result.reason });
         return;
       }
+      this.touchIdleExpiry(room);
       await this.saveRoom(room);
+      await this.scheduleNextDeadlineAlarm(room);
       if (peer) sendJson(peer, { type: 'ghost_cursor', coord: null });
       for (const idx of [0, 1]) {
         const sock = this.playerSocket(idx);
@@ -396,10 +422,14 @@ export class PrismRoom extends DurableObject {
           overdriveEnabled: room.match.config.overdriveEnabled,
           quickBattle: false,
         });
+        this.touchIdleExpiry(room);
         await this.saveRoom(room);
+        await this.scheduleNextDeadlineAlarm(room);
         this.broadcastState(room);
       } else {
+        this.touchIdleExpiry(room);
         await this.saveRoom(room);
+        await this.scheduleNextDeadlineAlarm(room);
         if (peer) sendJson(peer, { type: 'rematch_requested' });
       }
     }
@@ -488,6 +518,22 @@ export class PrismRoom extends DurableObject {
       await this.deleteRoom();
       return;
     }
+
+    if (typeof room.idleExpiresAt === 'number' && room.idleExpiresAt <= now) {
+      for (const slot of [0, 1]) {
+        const sock = this.playerSocket(slot);
+        if (!sock) continue;
+        sendJson(sock, { type: 'error', reason: 'room-expired' });
+        try {
+          sock.close(1000, 'room-expired');
+        } catch {
+          // Ignore
+        }
+      }
+      await this.deleteRoom();
+      return;
+    }
+
     if (changed) {
       await this.saveRoom(room);
     }

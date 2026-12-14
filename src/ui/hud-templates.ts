@@ -196,8 +196,13 @@ export function renderUtilities(
   `;
 }
 
+function canNativeShare(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+}
+
 function renderPeerLeftOpenRoomOverlay(snap: HudSnapshot, t: Dictionary): string {
   if (!snap.peerLeftOpenRoom) return '';
+  const hasShare = canNativeShare();
   return `
     <div class="curtain-overlay hud-interactive">
       <div class="curtain-card">
@@ -213,8 +218,15 @@ function renderPeerLeftOpenRoomOverlay(snap: HudSnapshot, t: Dictionary): string
         }
         <div class="card-actions">
           ${
+            snap.roomCode && hasShare
+              ? `<button type="button" class="btn btn--primary" data-action="share-invite">
+                  ${escapeHtml(t.shareLink)}
+                </button>`
+              : ''
+          }
+          ${
             snap.roomCode
-              ? `<button type="button" class="btn btn--primary" data-action="copy-invite">
+              ? `<button type="button" class="btn ${hasShare ? '' : 'btn--primary'}" data-action="copy-invite">
                   ${escapeHtml(snap.copiedLink ? t.copied : t.copyLink)}
                 </button>`
               : ''
@@ -340,6 +352,7 @@ export function renderLanSetupBody(snap: HudSnapshot, t: Dictionary): string {
 export function renderLanWaitingBody(snap: HudSnapshot, t: Dictionary): string {
   const inviteUrl = snap.lanInvite?.roomUrl ?? `${window.location.origin}/?room=${snap.roomCode}`;
   const qrHint = snap.lanInvite?.isPublic ? t.scanQrHintPublic : t.scanQrHint;
+  const hasShare = canNativeShare();
   return `
     <div class="room-code-display">
       <span>${escapeHtml(t.roomCodeLabel)}</span>
@@ -349,9 +362,18 @@ export function renderLanWaitingBody(snap: HudSnapshot, t: Dictionary): string {
     <div class="qr-frame">
       ${snap.lanInvite?.qrDataUrl ? `<img src="${snap.lanInvite.qrDataUrl}" alt="QR ${escapeHtml(snap.roomCode)}" />` : ''}
       <div class="invite-url">${escapeHtml(inviteUrl)}</div>
-      <button type="button" class="btn btn--primary" data-action="copy-invite">
-        ${escapeHtml(snap.copiedLink ? t.copied : t.copyLink)}
-      </button>
+      <div class="invite-actions">
+        ${
+          hasShare
+            ? `<button type="button" class="btn btn--primary" data-action="share-invite">
+                ${escapeHtml(t.shareLink)}
+              </button>`
+            : ''
+        }
+        <button type="button" class="btn ${hasShare ? '' : 'btn--primary'}" data-action="copy-invite">
+          ${escapeHtml(snap.copiedLink ? t.copied : t.copyLink)}
+        </button>
+      </div>
     </div>
     <p class="waiting-note">${escapeHtml(t.waitingOpponent)}</p>
     <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>

@@ -1,6 +1,6 @@
 {
   "name": "prism-strike",
-  "version": "1.12.2",
+  "version": "1.12.3",
   "private": true,
   "type": "module",
   "description": "Kinetic neon 2.5D Three.js tactical resonator duel (vs AI, Local Hotseat, LAN WebSocket)",
@@ -9,8 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "start": "node server/prod.mjs",
     "share": "node scripts/share-ngrok.mjs",
-    "cf:dev": "vite build && npx wrangler dev",
-    "cf:deploy": "vite build && npx wrangler deploy",
+    "cf:dev": "vite build && wrangler dev",
+    "cf:deploy": "vite build && wrangler deploy",
     "preview": "vite preview --host 0.0.0.0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -28,6 +28,7 @@
     "@types/ws": "^8.18.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
-    "vitest": "^3.0.9"
+    "vitest": "^3.0.9",
+    "wrangler": "^4.173.1"
   }
 }

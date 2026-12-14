@@ -26,6 +26,9 @@ export interface Dictionary {
   backAction: string;
   copyLink: string;
   copied: string;
+  shareLink: string;
+  shareInviteTitle: string;
+  shareInviteText: (code: string) => string;
   waitingOpponent: string;
   waitingOpponentFleet: string;
   scanQrHint: string;
@@ -35,6 +38,7 @@ export interface Dictionary {
   lanErrorConnect: string;
   lanErrorRoomNotFound: string;
   lanErrorRoomFull: string;
+  lanErrorRoomExpired: string;
   lanErrorGeneric: string;
   opponentDisconnected: string;
   opponentLeftRoomTitle: string;
@@ -131,8 +135,8 @@ const UK: Dictionary = {
   modeAiHint: 'Швидка партія проти тактичного ШІ з аналізом щільності поля.',
   modeHotseat: 'На одному екрані',
   modeHotseatHint: 'Класична дуель для двох на одному пристрої із завісами приватності.',
-  modeLan: 'Онлайн / LAN Арена',
-  modeLanHint: 'Кімната з 4-літерним кодом, QR-посиланням і живим привидом прицілу.',
+  modeLan: 'Онлайн-арена',
+  modeLanHint: 'Приватна кімната з 4-літерним кодом, QR-інвайтом і живим прицілом з будь-якої мережі.',
   botDifficultyLabel: 'Рівень бота',
   botDifficultyName: {
     cadet: 'Кадет',
@@ -155,15 +159,19 @@ const UK: Dictionary = {
   backAction: 'Назад',
   copyLink: 'Скопіювати посилання',
   copied: 'Скопійовано',
+  shareLink: 'Поділитися',
+  shareInviteTitle: 'PRISM STRIKE — Виклик на дуель',
+  shareInviteText: (code) => `Зіграймо в PRISM STRIKE! Код кімнати: ${code}`,
   waitingOpponent: 'Очікуємо другого гравця у кімнаті…',
   waitingOpponentFleet: 'Матрицю зафіксовано. Чекаємо готовність суперника…',
   scanQrHint: 'Відскануйте QR телефоном у тому ж Wi-Fi або відкрийте посилання:',
   scanQrHintPublic: 'Поділіться посиланням або QR — працює з будь-якої мережі:',
-  openOnWifiHint: 'Працює в одній мережі Wi-Fi, на Cloudflare або онлайн через ngrok.',
+  openOnWifiHint: 'Створіть приватну кімнату та надішліть посилання другу — працює з будь-якої мережі.',
   roomCodeLabel: 'Код кімнати',
   lanErrorConnect: 'Не вдалося підключитися до сервера гри.',
   lanErrorRoomNotFound: 'Кімнату з таким кодом не знайдено.',
   lanErrorRoomFull: 'У цій кімнаті вже двоє гравців.',
+  lanErrorRoomExpired: 'Час очікування кімнати вичерпано. Створіть нову.',
   lanErrorGeneric: 'Помилка мережі. Спробуйте ще раз.',
   opponentDisconnected: 'З’єднання з кімнатою втрачено.',
   opponentLeftRoomTitle: 'Суперник вийшов із кімнати',
@@ -264,8 +272,8 @@ const EN: Dictionary = {
   modeAiHint: 'Play against a density-hunting tactical AI.',
   modeHotseat: 'Local Hotseat',
   modeHotseatHint: 'Two players on one device with privacy transitions.',
-  modeLan: 'Online / LAN Arena',
-  modeLanHint: '4-letter room code, QR link, and live opponent ghost reticle.',
+  modeLan: 'Online Arena',
+  modeLanHint: 'Private room with a 4-letter code, QR invite, and live ghost reticle from any network.',
   botDifficultyLabel: 'Bot level',
   botDifficultyName: {
     cadet: 'Cadet',
@@ -288,15 +296,19 @@ const EN: Dictionary = {
   backAction: 'Back',
   copyLink: 'Copy invite link',
   copied: 'Copied',
+  shareLink: 'Share invite',
+  shareInviteTitle: 'PRISM STRIKE — Duel Invite',
+  shareInviteText: (code) => `Challenge me in PRISM STRIKE! Room code: ${code}`,
   waitingOpponent: 'Waiting for opponent to join…',
   waitingOpponentFleet: 'Matrix locked. Waiting for opponent…',
   scanQrHint: 'Scan on a phone over the same Wi-Fi or open this address:',
   scanQrHintPublic: 'Share this link or QR — works from any network:',
-  openOnWifiHint: 'Works over local Wi-Fi, Cloudflare Workers, or via ngrok tunnel.',
+  openOnWifiHint: 'Create a private room and share the link with a friend — works from any network.',
   roomCodeLabel: 'Room code',
   lanErrorConnect: 'Could not reach the game server.',
   lanErrorRoomNotFound: 'No room found with that code.',
   lanErrorRoomFull: 'That room already has two players.',
+  lanErrorRoomExpired: 'Room expired due to inactivity. Create a new one.',
   lanErrorGeneric: 'Network error. Please try again.',
   opponentDisconnected: 'Connection to the room was lost.',
   opponentLeftRoomTitle: 'Opponent left the room',

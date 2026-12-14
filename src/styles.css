@@ -1044,6 +1044,18 @@ input:focus-visible {
   user-select: text;
 }
 
+.invite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.invite-actions .btn {
+  flex: 1 1 auto;
+}
+
 .error-banner {
   padding: 9px 12px;
   border: 1px solid #ff4f76;

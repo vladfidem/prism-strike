@@ -93,6 +93,7 @@ export function buildNeonRectFrame(
     y: number;
     radius: number;
     material: THREE.Material;
+    strutMaterial?: THREE.Material;
     strutHeight?: number;
     strutY?: number;
     strutRadius?: number;
@@ -127,10 +128,11 @@ export function buildNeonRectFrame(
 
   if (options.strutHeight && options.strutY !== undefined) {
     const strutR = options.strutRadius ?? radius * 0.72;
+    const strutMat = options.strutMaterial ?? material;
     const strutGeo = trackGeo(new THREE.CylinderGeometry(strutR, strutR, options.strutHeight, 10, 1, true));
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const strut = new THREE.Mesh(strutGeo, material);
+        const strut = new THREE.Mesh(strutGeo, strutMat);
         strut.position.set(sx * halfW, options.strutY, sz * halfD);
         parent.add(strut);
       }

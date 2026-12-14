@@ -145,6 +145,7 @@ export class BoardView {
 
   private readonly cloakMesh: THREE.Mesh;
   private readonly rimTubeMat: THREE.ShaderMaterial;
+  private readonly strutTubeMat: THREE.ShaderMaterial;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly ownedTextures: THREE.Texture[] = [];
@@ -187,7 +188,9 @@ export class BoardView {
 
     // Smooth cylindrical HDR neon perimeter tubes with analytical soft edges and fog disabled
     // so glow stays completely steady from near to far edge at every camera zoom level.
-    this.rimTubeMat = trackMat(createNeonTubeMaterial(this.accentColor, side === 'self' ? 1.52 : 2.85, 0.036));
+    const initialRailIntensity = side === 'self' ? 1.52 : 2.85;
+    this.rimTubeMat = trackMat(createNeonTubeMaterial(this.accentColor, initialRailIntensity, 0.036));
+    this.strutTubeMat = trackMat(createNeonTubeMaterial(this.accentColor, initialRailIntensity, 0.024));
     const railSpan = frameSpan + 0.08;
     buildNeonRectFrame(this.group, {
       width: railSpan,
@@ -195,6 +198,7 @@ export class BoardView {
       y: -0.28,
       radius: 0.036,
       material: this.rimTubeMat,
+      strutMaterial: this.strutTubeMat,
       strutHeight: 0.88,
       strutY: -0.72,
       strutRadius: 0.024,
@@ -893,7 +897,9 @@ export class BoardView {
     this.activeTurnCurrent += (this.activeTurnBoost - this.activeTurnCurrent) * (1 - Math.exp(-realDt * 7.5));
     const baseRail = this.side === 'self' ? 1.28 : 2.35;
     const activeRailBoost = this.side === 'self' ? 0.24 : 0.52;
-    this.rimTubeMat.uniforms.uIntensity!.value = baseRail + this.activeTurnCurrent * activeRailBoost;
+    const railIntensity = baseRail + this.activeTurnCurrent * activeRailBoost;
+    this.rimTubeMat.uniforms.uIntensity!.value = railIntensity;
+    this.strutTubeMat.uniforms.uIntensity!.value = railIntensity;
   }
 
   dispose(): void {

@@ -118,6 +118,11 @@ export class BoardView {
   private readonly clearedGeo: THREE.RingGeometry;
   private readonly emberFlameGeo: THREE.CylinderGeometry;
   private readonly emberCoreGeo: THREE.OctahedronGeometry;
+  private readonly emberFlameMat: THREE.MeshBasicMaterial;
+  private readonly emberCoreMat: THREE.MeshBasicMaterial;
+  private readonly voidRingInstanced: THREE.InstancedMesh;
+  private readonly voidDotInstanced: THREE.InstancedMesh;
+  private readonly clearedInstanced: THREE.InstancedMesh;
 
   private readonly resonatorLayer = new THREE.Group();
   private readonly hologramLayer = new THREE.Group();
@@ -158,6 +163,7 @@ export class BoardView {
   private activeTurnCurrent = 1;
 
   private readonly scratchPos = new THREE.Vector3();
+  private readonly scratchMarkerMat = new THREE.Matrix4();
 
   constructor(side: BoardSide, anisotropy = 4) {
     this.side = side;
@@ -233,7 +239,8 @@ export class BoardView {
     this.tileGrid = new TileGrid(side, this.accentHex);
     this.group.add(this.tileGrid.group);
 
-    // Shared socket marker & hit-ember geometries
+    // Shared socket marker & hit-ember geometries + instanced shot markers (<=3 draw calls per board)
+    const maxCells = BOARD_SIZE * BOARD_SIZE;
     this.voidRingGeo = trackGeo(new THREE.RingGeometry(0.18, 0.29, 36));
     this.voidRingGeo.rotateX(-Math.PI / 2);
     this.voidDotGeo = trackGeo(new THREE.CircleGeometry(0.065, 18));
@@ -243,6 +250,84 @@ export class BoardView {
     this.emberFlameGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.135, 0.72, 10, 1, true));
     this.emberFlameGeo.translate(0, 0.36, 0);
     this.emberCoreGeo = trackGeo(new THREE.OctahedronGeometry(0.095, 0));
+
+    const voidColor = new THREE.Color(COLOR_VOID_RING).multiplyScalar(1.55);
+    const voidRingMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: voidColor,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        fog: false,
+      }),
+    );
+    const voidDotMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: voidColor.clone().multiplyScalar(1.4),
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        fog: false,
+      }),
+    );
+    const clearedMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(COLOR_CLEARED_MARK).multiplyScalar(1.2),
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        fog: false,
+      }),
+    );
+    this.emberFlameMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(COLOR_EMBER_FLAME).multiplyScalar(2.4),
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        fog: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.emberCoreMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(COLOR_EMBER_CORE).multiplyScalar(3.6),
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        fog: false,
+      }),
+    );
+
+    this.voidRingInstanced = new THREE.InstancedMesh(this.voidRingGeo, voidRingMat, maxCells);
+    this.voidRingInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.voidRingInstanced.frustumCulled = false;
+    this.voidRingInstanced.count = 0;
+    this.voidRingInstanced.visible = false;
+
+    this.voidDotInstanced = new THREE.InstancedMesh(this.voidDotGeo, voidDotMat, maxCells);
+    this.voidDotInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.voidDotInstanced.frustumCulled = false;
+    this.voidDotInstanced.count = 0;
+    this.voidDotInstanced.visible = false;
+
+    this.clearedInstanced = new THREE.InstancedMesh(this.clearedGeo, clearedMat, maxCells);
+    this.clearedInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.clearedInstanced.frustumCulled = false;
+    this.clearedInstanced.count = 0;
+    this.clearedInstanced.visible = false;
+
+    this.markerLayer.add(this.voidRingInstanced, this.voidDotInstanced, this.clearedInstanced);
 
     // Invisible hit plane spanning exact grid bounds for reliable raycasting
     this.hitPlane = new THREE.Mesh(
@@ -513,13 +598,18 @@ export class BoardView {
   }
 
   syncShots(shots: Record<string, ShotMark>, immediate = false): void {
+    let changed = false;
     for (let row = 0; row < BOARD_SIZE; row += 1) {
       for (let col = 0; col < BOARD_SIZE; col += 1) {
         const cell = this.tileGrid.cells[row]![col]!;
         const nextMark = shots[coordKey(row, col)] ?? null;
         if (cell.mark === nextMark) continue;
         this.setTileMark(cell, nextMark, immediate);
+        changed = true;
       }
+    }
+    if (changed) {
+      this.syncInstancedMarkers();
     }
   }
 
@@ -527,12 +617,51 @@ export class BoardView {
     this.embers.delete(cell.index);
     if (!cell.markerGroup) return;
     this.markerLayer.remove(cell.markerGroup);
-    cell.markerGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
-        obj.material.dispose();
-      }
-    });
     cell.markerGroup = null;
+  }
+
+  private syncInstancedMarkers(): void {
+    const m = this.scratchMarkerMat;
+    const e = m.elements;
+    m.identity();
+    let missCount = 0;
+    let clearedCount = 0;
+
+    for (let row = 0; row < BOARD_SIZE; row += 1) {
+      const rowCells = this.tileGrid.cells[row]!;
+      for (let col = 0; col < BOARD_SIZE; col += 1) {
+        const cell = rowCells[col]!;
+        if (cell.mark === 'miss') {
+          e[12] = cell.baseX;
+          e[13] = cell.offsetY + cell.waveY + 0.014;
+          e[14] = cell.baseZ;
+          this.voidRingInstanced.setMatrixAt(missCount, m);
+          this.voidDotInstanced.setMatrixAt(missCount, m);
+          missCount += 1;
+        } else if (cell.mark === 'cleared') {
+          e[12] = cell.baseX;
+          e[13] = cell.offsetY + cell.waveY + 0.014;
+          e[14] = cell.baseZ;
+          this.clearedInstanced.setMatrixAt(clearedCount, m);
+          clearedCount += 1;
+        }
+      }
+    }
+
+    this.voidRingInstanced.count = missCount;
+    this.voidDotInstanced.count = missCount;
+    this.clearedInstanced.count = clearedCount;
+    this.voidRingInstanced.visible = missCount > 0;
+    this.voidDotInstanced.visible = missCount > 0;
+    this.clearedInstanced.visible = clearedCount > 0;
+
+    if (missCount > 0) {
+      this.voidRingInstanced.instanceMatrix.needsUpdate = true;
+      this.voidDotInstanced.instanceMatrix.needsUpdate = true;
+    }
+    if (clearedCount > 0) {
+      this.clearedInstanced.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private setTileMark(cell: TileCellState, mark: ShotMark | null, immediate: boolean): void {
@@ -543,59 +672,10 @@ export class BoardView {
       cell.targetY = -0.34;
       if (immediate) cell.offsetY = -0.34;
       else cell.velocityY -= 4.8;
-      const g = new THREE.Group();
-      g.position.set(cell.baseX, 0.014, cell.baseZ);
-      g.userData = { lift: 0.014 };
-      const c = new THREE.Color(COLOR_VOID_RING).multiplyScalar(1.55);
-      const outer = new THREE.Mesh(
-        this.voidRingGeo,
-        new THREE.MeshBasicMaterial({
-          color: c,
-          transparent: true,
-          opacity: 0.9,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          toneMapped: false,
-          fog: false,
-        }),
-      );
-      const dot = new THREE.Mesh(
-        this.voidDotGeo,
-        new THREE.MeshBasicMaterial({
-          color: c.clone().multiplyScalar(1.4),
-          transparent: true,
-          opacity: 0.85,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          toneMapped: false,
-          fog: false,
-        }),
-      );
-      g.add(outer, dot);
-      this.markerLayer.add(g);
-      cell.markerGroup = g;
     } else if (mark === 'cleared') {
       cell.targetY = -0.18;
       if (immediate) cell.offsetY = -0.18;
       else cell.velocityY -= 2.8;
-      const g = new THREE.Group();
-      g.position.set(cell.baseX, 0.014, cell.baseZ);
-      g.userData = { lift: 0.014 };
-      const diamond = new THREE.Mesh(
-        this.clearedGeo,
-        new THREE.MeshBasicMaterial({
-          color: new THREE.Color(COLOR_CLEARED_MARK).multiplyScalar(1.2),
-          transparent: true,
-          opacity: 0.65,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          toneMapped: false,
-          fog: false,
-        }),
-      );
-      g.add(diamond);
-      this.markerLayer.add(g);
-      cell.markerGroup = g;
     } else if (mark === 'hit') {
       cell.targetY = cell.sunk ? 0 : -0.05;
       if (immediate) cell.offsetY = cell.targetY;
@@ -608,31 +688,8 @@ export class BoardView {
         g.position.set(cell.baseX, lift, cell.baseZ);
         g.userData = { lift };
 
-        const flame = new THREE.Mesh(
-          this.emberFlameGeo,
-          new THREE.MeshBasicMaterial({
-            color: new THREE.Color(COLOR_EMBER_FLAME).multiplyScalar(2.4),
-            transparent: true,
-            opacity: 0.92,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            toneMapped: false,
-            fog: false,
-            side: THREE.DoubleSide,
-          }),
-        );
-        const core = new THREE.Mesh(
-          this.emberCoreGeo,
-          new THREE.MeshBasicMaterial({
-            color: new THREE.Color(COLOR_EMBER_CORE).multiplyScalar(3.6),
-            transparent: true,
-            opacity: 0.98,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            toneMapped: false,
-            fog: false,
-          }),
-        );
+        const flame = new THREE.Mesh(this.emberFlameGeo, this.emberFlameMat);
+        const core = new THREE.Mesh(this.emberCoreGeo, this.emberCoreMat);
         core.position.y = 0.12;
         g.add(flame, core);
         this.markerLayer.add(g);
@@ -866,6 +923,7 @@ export class BoardView {
     const ghostRow = this.ghostReticle.isActive() && this.ghostCoord ? this.ghostCoord.row : -1;
     const ghostCol = this.ghostReticle.isActive() && this.ghostCoord ? this.ghostCoord.col : -1;
     this.tileGrid.update(time, dt, reducedMotion, this.activeTurnBoost, ghostRow, ghostCol);
+    this.syncInstancedMarkers();
 
     for (const entry of this.resonators.values()) {
       entry.handle.baseY = this.averageTileHeightForCells(entry.cells);
@@ -919,6 +977,9 @@ export class BoardView {
     this.previewHandle?.dispose();
     this.targetReticle.dispose();
     this.ghostReticle.dispose();
+    this.voidRingInstanced.dispose();
+    this.voidDotInstanced.dispose();
+    this.clearedInstanced.dispose();
     this.tileGrid.dispose();
     for (const fn of this.extraDisposers) fn();
     for (const g of this.ownedGeometries) g.dispose();

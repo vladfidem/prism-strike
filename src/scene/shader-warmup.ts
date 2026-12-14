@@ -48,7 +48,7 @@ export async function warmArenaShaders(
     const unitBox = trackGeo(new THREE.BoxGeometry(0.1, 0.1, 0.1));
     const unitEdges = trackGeo(new THREE.EdgesGeometry(unitBox));
 
-    // 1. Miss ring / dot / cleared diamond additive single-sided MeshBasic
+    // 1. Miss ring / dot / cleared diamond additive single-sided MeshBasic (both standard & instanced)
     const additiveSingleMat = trackMat(
       new THREE.MeshBasicMaterial({
         color: 0x3d63ff,
@@ -61,6 +61,10 @@ export async function warmArenaShaders(
       }),
     );
     warmupGroup.add(new THREE.Mesh(unitPlane, additiveSingleMat));
+    const additiveInstanced = new THREE.InstancedMesh(unitPlane, additiveSingleMat, 1);
+    additiveInstanced.setMatrixAt(0, new THREE.Matrix4());
+    extraDisposers.push(() => additiveInstanced.dispose());
+    warmupGroup.add(additiveInstanced);
 
     // 2. Ember flame, shockwave ring, parabolic beam additive DoubleSide MeshBasic
     const additiveDoubleMat = trackMat(

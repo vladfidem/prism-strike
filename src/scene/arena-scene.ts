@@ -114,6 +114,10 @@ export class ArenaScene {
   private reducedMotion = false;
   private rafId = 0;
   private contextLost = false;
+  private renderPaused = false;
+  private renderPauseRequested = false;
+  private pauseDelayTimer: number | null = null;
+  private pauseFramesRemaining = 0;
   private lastTime = 0;
   private simTime = 0;
   private hitStopRemaining = 0;
@@ -429,6 +433,44 @@ export class ArenaScene {
 
   setTrayCaption(trayCaption: string): void {
     this.placementTray.setCaption(trayCaption);
+  }
+
+  /**
+   * Pauses or resumes the 3D render loop when an opaque full-screen curtain covers the canvas.
+   * When pausing with a delay (e.g. handoff shutter drop), renders clean frames until the delay
+   * finishes plus one final flush frame so the previous board state can never leak underneath.
+   */
+  setRenderPaused(paused: boolean, delayMs = 0): void {
+    if (!paused) {
+      if (this.pauseDelayTimer !== null) {
+        window.clearTimeout(this.pauseDelayTimer);
+        this.pauseDelayTimer = null;
+      }
+      this.renderPauseRequested = false;
+      this.pauseFramesRemaining = 0;
+      if (this.renderPaused) {
+        this.renderPaused = false;
+        this.governor.notifyResize();
+        this.onResize();
+        this.lastTime = performance.now();
+        if (!this.disposed && !this.contextLost && this.rafId === 0) {
+          this.rafId = requestAnimationFrame(this.tick);
+        }
+      }
+      return;
+    }
+
+    if (this.renderPaused || this.renderPauseRequested) return;
+    this.renderPauseRequested = true;
+    if (delayMs > 0) {
+      this.pauseDelayTimer = window.setTimeout(() => {
+        this.pauseDelayTimer = null;
+        if (!this.renderPauseRequested || this.disposed) return;
+        this.pauseFramesRemaining = 1;
+      }, delayMs);
+    } else {
+      this.pauseFramesRemaining = 1;
+    }
   }
 
   setPlacementSelectedType(type: ResonatorType | null, slotId: string | null = null): void {
@@ -1223,6 +1265,10 @@ export class ArenaScene {
       window.clearTimeout(this.resizeDebounceTimer);
       this.resizeDebounceTimer = null;
     }
+    if (this.pauseDelayTimer !== null) {
+      window.clearTimeout(this.pauseDelayTimer);
+      this.pauseDelayTimer = null;
+    }
 
     if (!sizeChanged) {
       this.applyRenderBufferSize(this.width, this.height, this.governor.getCurrentDpr());
@@ -1230,7 +1276,7 @@ export class ArenaScene {
       // Debounce GPU backbuffer/RT reallocations during Safari toolbar animations
       this.resizeDebounceTimer = window.setTimeout(() => {
         this.resizeDebounceTimer = null;
-        if (this.contextLost) return;
+        if (this.contextLost || this.disposed) return;
         this.applyRenderBufferSize(this.width, this.height, this.governor.getCurrentDpr());
       }, 120);
     }
@@ -1245,7 +1291,7 @@ export class ArenaScene {
       this.governor.notifyResize();
       this.onResize();
       this.lastTime = performance.now();
-      if (!this.contextLost && this.rafId === 0) {
+      if (!this.contextLost && !this.renderPaused && this.rafId === 0) {
         this.rafId = requestAnimationFrame(this.tick);
       }
     } else {
@@ -1298,17 +1344,26 @@ export class ArenaScene {
     this.layoutBoards(false);
     void warmArenaShaders(this.renderer, this.scene, this.camera, () => this.disposed || this.contextLost);
     this.lastTime = performance.now();
-    if (this.rafId === 0) {
+    if (!this.renderPaused && this.rafId === 0) {
       this.rafId = requestAnimationFrame(this.tick);
     }
   }
 
   private tick = (now: number): void => {
-    if (this.contextLost) {
+    if (this.contextLost || this.disposed || this.renderPaused) {
       this.rafId = 0;
       return;
     }
-    this.rafId = requestAnimationFrame(this.tick);
+    const pauseAfterFrame = this.renderPauseRequested && this.pauseFramesRemaining > 0;
+    if (pauseAfterFrame) {
+      this.pauseFramesRemaining -= 1;
+    }
+    if (pauseAfterFrame && this.pauseFramesRemaining <= 0) {
+      this.renderPaused = true;
+      this.rafId = 0;
+    } else {
+      this.rafId = requestAnimationFrame(this.tick);
+    }
     const rawDtMs = now - this.lastTime;
     const realDt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
     this.lastTime = now;
@@ -1381,6 +1436,10 @@ export class ArenaScene {
     if (this.resizeDebounceTimer !== null) {
       window.clearTimeout(this.resizeDebounceTimer);
       this.resizeDebounceTimer = null;
+    }
+    if (this.pauseDelayTimer !== null) {
+      window.clearTimeout(this.pauseDelayTimer);
+      this.pauseDelayTimer = null;
     }
     for (const id of this.pendingTimers) {
       window.clearTimeout(id);

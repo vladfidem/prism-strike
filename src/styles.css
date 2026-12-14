@@ -1311,8 +1311,7 @@ input:focus-visible {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: radial-gradient(circle at center, rgba(12, 20, 44, 0.92), rgba(5, 8, 18, 0.97));
-  backdrop-filter: blur(18px);
+  background: radial-gradient(circle at center, rgba(12, 20, 44, 0.95), rgba(5, 8, 18, 0.98));
 }
 
 .curtain-overlay--shield {
@@ -1723,7 +1722,7 @@ input:focus-visible {
 }
 
 /* Touch devices: replace expensive per-frame backdrop-filter blurs over live WebGL canvas
-   with translucent neon gradients (desktop retains full glass blur; static lobby/modals keep blur). */
+   with translucent neon gradients (the 3D scene keeps animating behind lobby, modals, and endgame). */
 @media (hover: none) and (pointer: coarse) {
   .icon-btn,
   .status-wing,
@@ -1740,6 +1739,24 @@ input:focus-visible {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     background: linear-gradient(160deg, rgba(9, 17, 36, 0.97), rgba(6, 11, 24, 0.96));
+  }
+
+  .lobby-wrap {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: linear-gradient(155deg, rgba(10, 18, 36, 0.94), rgba(7, 11, 24, 0.9));
+  }
+
+  .curtain-overlay--endgame {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: linear-gradient(180deg, rgba(6, 9, 20, 0.18) 0%, rgba(6, 9, 20, 0.72) 100%);
+  }
+
+  .modal-backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(4, 3, 14, 0.84);
   }
 }
 

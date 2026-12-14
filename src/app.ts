@@ -211,6 +211,7 @@ export class PrismStrikeApp {
         if (hadError) this.renderHud();
       },
       onCopyInvite: () => void this.copyInviteLink(),
+      onShareInvite: () => void this.shareInviteLink(),
       onSelectBlueprint: (type) => this.placement.selectBlueprint(type),
       onDragBlueprintStart: (type) => this.placement.startTrayDrag(type),
       onRotate: () => this.placement.rotateActive(false),
@@ -563,10 +564,29 @@ export class PrismStrikeApp {
     }, 1800);
   }
 
+  private async shareInviteLink(): Promise<void> {
+    const url = this.lanInvite?.roomUrl ?? `${window.location.origin}/?room=${this.roomCode}`;
+    const t = DICTIONARIES[this.locale];
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: t.shareInviteTitle,
+          text: t.shareInviteText(this.roomCode),
+          url,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+    await this.copyInviteLink();
+  }
+
   private mapLanError(reason: string): string {
     const t = DICTIONARIES[this.locale];
     if (reason === 'room-not-found') return t.lanErrorRoomNotFound;
     if (reason === 'room-full') return t.lanErrorRoomFull;
+    if (reason === 'room-expired') return t.lanErrorRoomExpired;
     return t.lanErrorGeneric;
   }
 
@@ -648,7 +668,14 @@ export class PrismStrikeApp {
     if (event.type === 'error') {
       this.lanBusy = false;
       this.awaitingLanAction = false;
-      if (this.screen === 'lan-setup' || this.screen === 'lan-waiting') {
+      if (event.reason === 'room-expired') {
+        this.lanError = this.mapLanError(event.reason);
+        this.screen = 'lan-setup';
+        this.roomCode = '';
+        this.lanInvite = null;
+        this.peerDisconnected = false;
+        this.peerLeftOpenRoom = false;
+      } else if (this.screen === 'lan-setup' || this.screen === 'lan-waiting') {
         this.lanError = this.mapLanError(event.reason);
       }
       this.renderHud();

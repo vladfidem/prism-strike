@@ -92,6 +92,7 @@ export interface HudActions {
   onLanJoin: (code: string) => void;
   onJoinCodeInput: (value: string) => void;
   onCopyInvite: () => void;
+  onShareInvite: () => void;
   onSelectBlueprint: (type: ResonatorType) => void;
   onDragBlueprintStart: (type: ResonatorType) => void;
   onRotate: () => void;
@@ -298,6 +299,9 @@ export class HudView {
           break;
         case 'copy-invite':
           this.actions.onCopyInvite();
+          break;
+        case 'share-invite':
+          this.actions.onShareInvite();
           break;
         case 'rotate':
           this.actions.onRotate();

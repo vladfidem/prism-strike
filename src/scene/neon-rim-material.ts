@@ -87,11 +87,14 @@ export function createNeonRimMaterial(options: NeonRimMaterialOptions = {}): THR
 
         float core = 1.0 - smoothstep(max(0.0, hw - aa * 0.72), hw + aa * 0.72, d);
 
-        // Soft analytical halo that fades strictly to zero before the quad boundary
+        // Soft analytical halo band-limited to >= ~1.1px with energy conservation (no distant sparkle)
+        float safeFalloff = max(uHaloFalloff, 0.0001);
+        float effFalloff = min(safeFalloff, 1.0 / (aa * 1.1));
+        float haloEnergy = effFalloff / safeFalloff;
         float outerDist = max(d - hw, 0.0);
         float quadEdge = uQuadHalf - max(abs(vLocal.x), abs(vLocal.y));
-        float edgeFade = smoothstep(0.0, 0.032, quadEdge);
-        float halo = exp(-outerDist * uHaloFalloff) * uHalo * mix(1.0, energy, 0.5) * edgeFade;
+        float edgeFade = smoothstep(0.0, max(0.032, aa * 1.2), quadEdge);
+        float halo = exp(-outerDist * effFalloff) * uHalo * haloEnergy * mix(1.0, energy, 0.5) * edgeFade;
 
         float intensity = core * energy + halo;
         if (intensity <= 0.001) discard;

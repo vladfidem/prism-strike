@@ -27,6 +27,8 @@ export interface ResolvedQualityProfile {
   maxAnisotropy: number;
   maxFlashLights: number;
   staticGrain: boolean;
+  /** Upper bound on target FPS for the adaptive DPR governor (60 on mobile to keep full DPR crisp). */
+  targetFpsCap: number;
 }
 
 const STORAGE_KEY = 'prism-strike:quality';
@@ -131,6 +133,7 @@ export function resolveQualityProfile(preset: QualityPreset, env?: DeviceEnv): R
       maxAnisotropy: 4,
       maxFlashLights: isMobile ? 2 : 4,
       staticGrain: isMobile,
+      targetFpsCap: isMobile || isIos ? 60 : 240,
     };
   }
 
@@ -154,6 +157,7 @@ export function resolveQualityProfile(preset: QualityPreset, env?: DeviceEnv): R
       maxAnisotropy: 8,
       maxFlashLights: isMobile ? 2 : 4,
       staticGrain: isMobile,
+      targetFpsCap: isMobile || isIos ? 60 : 240,
     };
   }
 
@@ -177,6 +181,7 @@ export function resolveQualityProfile(preset: QualityPreset, env?: DeviceEnv): R
       maxAnisotropy: 4,
       maxFlashLights: 2,
       staticGrain: true,
+      targetFpsCap: 60,
     };
   }
 
@@ -198,5 +203,6 @@ export function resolveQualityProfile(preset: QualityPreset, env?: DeviceEnv): R
     maxAnisotropy: 8,
     maxFlashLights: 4,
     staticGrain: false,
+    targetFpsCap: 240,
   };
 }

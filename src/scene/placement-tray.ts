@@ -80,12 +80,14 @@ export class PlacementTray {
 
     // Smooth cylindrical HDR neon perimeter tubes with analytical soft edges and fog disabled
     const rimMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44, 0.034));
+    const strutMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44, 0.024));
     buildNeonRectFrame(this.group, {
       width: trayW + 0.08,
       depth: trayD + 0.08,
       y: -0.11,
       radius: 0.034,
       material: rimMat,
+      strutMaterial: strutMat,
       strutHeight: 0.24,
       strutY: -0.22,
       strutRadius: 0.024,

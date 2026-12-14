@@ -1136,6 +1136,14 @@ export class PrismStrikeApp {
       turnText = myTurn ? t.yourTurn : this.mode === 'ai' ? t.botThinking : t.enemyTurn;
     }
 
+    if (this.screen === 'handoff') {
+      this.arena.setRenderPaused(true, 620);
+    } else if (this.peerLeftOpenRoom || this.peerDisconnected) {
+      this.arena.setRenderPaused(true, 0);
+    } else {
+      this.arena.setRenderPaused(false);
+    }
+
     this.hud.render({
       screen: this.screen,
       locale: this.locale,

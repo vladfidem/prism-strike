@@ -242,6 +242,18 @@ function supportsHalfFloatRenderTarget(renderer: THREE.WebGLRenderer): boolean {
   return Boolean(gl.getExtension('EXT_color_buffer_half_float') && gl.getExtension('OES_texture_half_float'));
 }
 
+export const BLOOM_HALF_PREFILTER_RATIO = 2.35;
+
+export interface BloomChainPlan {
+  baseW: number;
+  baseH: number;
+  useHalfPrefilter: boolean;
+  halfW: number;
+  halfH: number;
+  prefilterMaxRatio: number;
+  mip0MaxRatio: number;
+}
+
 function computeBloomBaseSize(cssW: number, cssH: number): { w: number; h: number } {
   const minDim = Math.min(cssW, cssH);
   const scale = minDim < 600 ? 0.65 : 0.5;
@@ -251,6 +263,39 @@ function computeBloomBaseSize(cssW: number, cssH: number): { w: number; h: numbe
   return {
     w: Math.max(4, Math.round(rawW * cap)),
     h: Math.max(4, Math.round(rawH * cap)),
+  };
+}
+
+/**
+ * Computes the fixed CSS-resolution bloom pyramid base size and decides whether
+ * an intermediate 2:1 Karis prefilter pass is needed so no single downsample
+ * exceeds ~2.35:1 (preventing thin-neon sampling gaps and temporal bloom shimmer).
+ */
+export function computeBloomChainPlan(
+  bufW: number,
+  bufH: number,
+  cssW: number,
+  cssH: number,
+): BloomChainPlan {
+  const safeBufW = Math.max(1, Math.floor(bufW));
+  const safeBufH = Math.max(1, Math.floor(bufH));
+  const base = computeBloomBaseSize(Math.max(1, Math.floor(cssW)), Math.max(1, Math.floor(cssH)));
+  const directRatio = Math.max(safeBufW / base.w, safeBufH / base.h);
+  const useHalfPrefilter = directRatio > BLOOM_HALF_PREFILTER_RATIO;
+  const halfW = Math.max(4, Math.ceil(safeBufW / 2));
+  const halfH = Math.max(4, Math.ceil(safeBufH / 2));
+  return {
+    baseW: base.w,
+    baseH: base.h,
+    useHalfPrefilter,
+    halfW,
+    halfH,
+    prefilterMaxRatio: useHalfPrefilter
+      ? Math.max(safeBufW / halfW, safeBufH / halfH)
+      : directRatio,
+    mip0MaxRatio: useHalfPrefilter
+      ? Math.max(halfW / base.w, halfH / base.h)
+      : directRatio,
   };
 }
 
@@ -289,9 +334,9 @@ export function createPostFxRig(
 
   // Fixed CSS-pixel dual-filter bloom mip chain (5 levels, completely decoupled from DPR!)
   const bloomMips: THREE.WebGLRenderTarget[] = [];
-  const initBloomBase = computeBloomBaseSize(cssW, cssH);
-  let mw = initBloomBase.w;
-  let mh = initBloomBase.h;
+  let bloomPlan = computeBloomChainPlan(bufW, bufH, cssW, cssH);
+  let mw = bloomPlan.baseW;
+  let mh = bloomPlan.baseH;
   for (let i = 0; i < BLOOM_LEVELS; i += 1) {
     bloomMips.push(
       new THREE.WebGLRenderTarget(mw, mh, {
@@ -306,6 +351,28 @@ export function createPostFxRig(
     );
     mw = Math.max(2, Math.floor(mw / 2));
     mh = Math.max(2, Math.floor(mh / 2));
+  }
+
+  // Optional 2:1 intermediate prefilter target when sceneTarget -> mip0 exceeds 2.35:1
+  let halfTarget: THREE.WebGLRenderTarget | null = null;
+  const ensureHalfTarget = (): THREE.WebGLRenderTarget => {
+    if (!halfTarget) {
+      halfTarget = new THREE.WebGLRenderTarget(bloomPlan.halfW, bloomPlan.halfH, {
+        type: rtType,
+        samples: 0,
+        depthBuffer: false,
+        stencilBuffer: false,
+        generateMipmaps: false,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+      });
+    } else if (halfTarget.width !== bloomPlan.halfW || halfTarget.height !== bloomPlan.halfH) {
+      halfTarget.setSize(bloomPlan.halfW, bloomPlan.halfH);
+    }
+    return halfTarget;
+  };
+  if (profile.bloomEnabled && bloomPlan.useHalfPrefilter) {
+    ensureHalfTarget();
   }
 
   // Fallback LDR target + FXAA pass strictly when hardware WebGL2 MSAA is unavailable
@@ -337,7 +404,7 @@ export function createPostFxRig(
   const prefilterMat = new THREE.ShaderMaterial({
     uniforms: {
       tInput: { value: sceneTarget.texture },
-      uTexelSize: { value: new THREE.Vector2(0.5 / bloomMips[0]!.width, 0.5 / bloomMips[0]!.height) },
+      uTexelSize: { value: new THREE.Vector2(1 / bufW, 1 / bufH) },
       uThreshold: { value: useHalfFloat ? 0.8 : 0.7 },
       uKnee: { value: 0.35 },
     },
@@ -423,15 +490,30 @@ export function createPostFxRig(
         renderer.clear(true, true, false);
         renderer.render(scene, camera);
 
-        // 2. Dual-filter bloom on fixed CSS-resolution pyramid
+        // 2. Dual-filter bloom on fixed CSS-resolution pyramid (with 2:1 anti-aliasing prefilter when DPR ratio > 2.35)
         if (bloomEnabled) {
           const mip0 = bloomMips[0]!;
           prefilterMat.uniforms.tInput!.value = sceneTarget.texture;
-          (prefilterMat.uniforms.uTexelSize!.value as THREE.Vector2).set(0.5 / mip0.width, 0.5 / mip0.height);
+          (prefilterMat.uniforms.uTexelSize!.value as THREE.Vector2).set(1 / bufW, 1 / bufH);
           fsMesh.material = prefilterMat;
-          renderer.setRenderTarget(mip0);
-          renderer.clear(true, false, false);
-          renderer.render(fsMesh, fsCam);
+
+          if (bloomPlan.useHalfPrefilter) {
+            const half = ensureHalfTarget();
+            renderer.setRenderTarget(half);
+            renderer.clear(true, false, false);
+            renderer.render(fsMesh, fsCam);
+
+            downsampleMat.uniforms.tInput!.value = half.texture;
+            (downsampleMat.uniforms.uTexelSize!.value as THREE.Vector2).set(1 / half.width, 1 / half.height);
+            fsMesh.material = downsampleMat;
+            renderer.setRenderTarget(mip0);
+            renderer.clear(true, false, false);
+            renderer.render(fsMesh, fsCam);
+          } else {
+            renderer.setRenderTarget(mip0);
+            renderer.clear(true, false, false);
+            renderer.render(fsMesh, fsCam);
+          }
 
           fsMesh.material = downsampleMat;
           for (let i = 1; i < BLOOM_LEVELS; i += 1) {
@@ -529,9 +611,18 @@ export function createPostFxRig(
           bh = Math.max(2, Math.floor(bh / 2));
         }
       }
+
+      bloomPlan = computeBloomChainPlan(bufW, bufH, cssW, cssH);
+      if (bloomEnabled && bloomPlan.useHalfPrefilter && halfTarget) {
+        if (halfTarget.width !== bloomPlan.halfW || halfTarget.height !== bloomPlan.halfH) {
+          halfTarget.setSize(bloomPlan.halfW, bloomPlan.halfH);
+        }
+      }
     },
     dispose() {
       sceneTarget.dispose();
+      halfTarget?.dispose();
+      halfTarget = null;
       for (const mip of bloomMips) mip.dispose();
       bloomMips.length = 0;
       fxaaTarget?.dispose();

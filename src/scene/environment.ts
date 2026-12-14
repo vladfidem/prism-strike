@@ -85,11 +85,11 @@ const HORIZON_FRAG = /* glsl */ `
     vec2 coord = p / scale;
     vec2 fw = max(fwidth(coord), vec2(0.0005));
     vec2 grid = abs(fract(coord - 0.5) - 0.5) / fw;
-    float d = min(grid.x, grid.y);
-    // Smooth analytical anti-aliasing + subtle neon halo around each line
-    float core = 1.0 - smoothstep(0.0, coreWidth, d);
-    float halo = (1.0 - smoothstep(0.0, glowWidth, d)) * 0.35;
-    return clamp(core + halo, 0.0, 1.25);
+    // Fade each axis smoothly before hitting Nyquist (fw >= 0.5) to eliminate horizon moire
+    vec2 moireFade = 1.0 - smoothstep(vec2(0.28), vec2(0.72), fw);
+    vec2 core = (1.0 - smoothstep(vec2(0.0), vec2(coreWidth), grid)) * moireFade;
+    vec2 halo = (1.0 - smoothstep(vec2(0.0), vec2(glowWidth), grid)) * (0.35 * moireFade);
+    return clamp(max(core.x + halo.x, core.y + halo.y), 0.0, 1.25);
   }
 
   void main() {

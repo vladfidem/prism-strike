@@ -27,6 +27,19 @@ import {
   type QuickEmoteId,
   type TurnAction,
 } from './game/engine.mjs';
+import {
+  buildShareableMatchCard,
+  generateDailyFleet,
+  getArenaTheme,
+  getDailyChallengeNumber,
+  getLocalDateKey,
+  isThemeUnlocked,
+  loadPlayerProfile,
+  recordMatchOutcome,
+  savePlayerProfile,
+  type ArenaThemeId,
+  type PlayerProfile,
+} from './game/progression';
 import { DICTIONARIES, detectInitialLocale, saveLocale, type Locale } from './i18n';
 import { LanClient, fetchLanInvite, type LanInviteInfo, type LanServerEvent } from './net/lan-client';
 import { ArenaScene } from './scene/arena-scene';
@@ -102,6 +115,16 @@ export class PrismStrikeApp {
   private activeEmoteTimer: number | null = null;
   private emoteSeq = 0;
 
+  // Stage 3: Daily Prism, player progression, themes & shareable result card
+  private profile: PlayerProfile = loadPlayerProfile();
+  private profileOpen = false;
+  private dailyDateKey = getLocalDateKey();
+  private isDailyMatch = false;
+  private matchOutcomeRecorded = false;
+  private newlyUnlockedThemes: ArenaThemeId[] = [];
+  private copiedResultCard = false;
+  private copyResultTimer: number | null = null;
+
   constructor(
     private readonly stageEl: HTMLElement,
     popupsEl: HTMLElement,
@@ -133,6 +156,7 @@ export class PrismStrikeApp {
       },
       { tray: t.placementTrayCaption },
     );
+    this.applyArenaTheme(this.profile.selectedTheme);
 
     this.placement = new PlacementController(
       this.arena,
@@ -216,9 +240,33 @@ export class PrismStrikeApp {
         saveBotDifficulty(difficulty);
         this.renderHud();
       },
+      onOpenAi: () => {
+        this.sound.unlock();
+        this.profileOpen = false;
+        this.screen = 'ai-setup';
+        this.renderHud();
+      },
       onStartAi: () => this.startLocalMatch('ai'),
+      onStartDaily: () => this.startDailyMatch(),
+      onOpenHotseat: () => {
+        this.sound.unlock();
+        this.profileOpen = false;
+        this.screen = 'hotseat-setup';
+        this.renderHud();
+      },
       onStartHotseat: () => this.startLocalMatch('hotseat'),
       onOpenLan: () => this.openLanSetup(),
+      onToggleProfile: () => {
+        this.profileOpen = !this.profileOpen;
+        if (this.profileOpen) {
+          this.settingsOpen = false;
+          this.fleetPopoverSide = null;
+          this.dailyDateKey = getLocalDateKey();
+        }
+        this.renderHud();
+      },
+      onSelectTheme: (themeId) => this.selectArenaTheme(themeId),
+      onShareResultCard: () => void this.shareResultCard(),
       onToggleOverdrive: (enabled) => {
         this.overdriveEnabled = enabled;
         this.renderHud();
@@ -440,6 +488,83 @@ export class PrismStrikeApp {
       window.clearTimeout(this.activeEmoteTimer);
       this.activeEmoteTimer = null;
     }
+    if (this.copyResultTimer !== null) {
+      window.clearTimeout(this.copyResultTimer);
+      this.copyResultTimer = null;
+    }
+  }
+
+  private applyArenaTheme(themeId: ArenaThemeId): void {
+    const spec = getArenaTheme(themeId);
+    if (themeId === 'cyber') {
+      delete document.documentElement.dataset.theme;
+    } else {
+      document.documentElement.dataset.theme = themeId;
+    }
+    const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.content = spec.chromeColor;
+    }
+    this.arena.setTheme(spec);
+  }
+
+  private selectArenaTheme(themeId: ArenaThemeId): void {
+    if (!isThemeUnlocked(this.profile, themeId)) return;
+    if (this.profile.selectedTheme === themeId) return;
+    this.profile = { ...this.profile, selectedTheme: themeId };
+    savePlayerProfile(this.profile);
+    this.applyArenaTheme(themeId);
+    this.sound.playConfirm();
+    this.renderHud();
+  }
+
+  private async shareResultCard(): Promise<void> {
+    const view = this.displayedView;
+    if (!view) return;
+    const t = DICTIONARIES[this.locale];
+    const won = this.mode === 'hotseat' ? true : view.winner === view.viewerIndex;
+    const stats = this.mode === 'hotseat' && view.winner !== view.viewerIndex ? view.enemy.stats : view.self.stats;
+    const accuracy = stats.shots > 0 ? Math.round((stats.hits / stats.shots) * 100) : 0;
+    const origin = window.location.origin.startsWith('http') ? window.location.origin : '';
+    const cardText = buildShareableMatchCard({
+      won,
+      isDaily: this.isDailyMatch,
+      dailyDateKey: this.dailyDateKey,
+      shots: stats.shots,
+      accuracy,
+      maxCombo: stats.maxCombo,
+      enemyBoard: view.enemy,
+      url: origin || undefined,
+      labels: {
+        win: t.shareCardWin,
+        loss: t.shareCardLoss,
+        shotsUnit: t.shareCardShotsUnit,
+        comboUnit: t.shareCardComboUnit,
+      },
+    });
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'PRISM STRIKE',
+          text: cardText,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+
+    const ok = await copyTextToClipboard(cardText);
+    if (!ok) return;
+    this.copiedResultCard = true;
+    this.renderHud();
+    if (this.copyResultTimer !== null) window.clearTimeout(this.copyResultTimer);
+    this.copyResultTimer = window.setTimeout(() => {
+      this.copyResultTimer = null;
+      this.copiedResultCard = false;
+      this.renderHud();
+    }, 2000);
   }
 
   private stopMatchmakingTimers(): void {
@@ -607,6 +732,12 @@ export class PrismStrikeApp {
     this.activeEmote = null;
     this.turnNotice = null;
     this.forfeitOutcome = null;
+    this.isDailyMatch = false;
+    this.matchOutcomeRecorded = false;
+    this.newlyUnlockedThemes = [];
+    this.copiedResultCard = false;
+    this.profileOpen = false;
+    this.dailyDateKey = getLocalDateKey();
     this.screen = 'lobby';
     this.sound.setPulseState(false, 0);
     this.arena.setOpponentGhostCursor(null);
@@ -630,6 +761,11 @@ export class PrismStrikeApp {
     this.sound.unlock();
     this.clearTimers();
     this.mode = mode;
+    this.isDailyMatch = false;
+    this.matchOutcomeRecorded = false;
+    this.newlyUnlockedThemes = [];
+    this.copiedResultCard = false;
+    this.profileOpen = false;
     this.localMatch = createMatchState({
       mode,
       overdriveEnabled: this.overdriveEnabled,
@@ -642,7 +778,31 @@ export class PrismStrikeApp {
     this.beginPlacement(0);
   }
 
+  private startDailyMatch(): void {
+    this.sound.unlock();
+    this.clearTimers();
+    this.dailyDateKey = getLocalDateKey();
+    this.mode = 'ai';
+    this.isDailyMatch = true;
+    this.matchOutcomeRecorded = false;
+    this.newlyUnlockedThemes = [];
+    this.copiedResultCard = false;
+    this.profileOpen = false;
+    this.botDifficulty = 'operator';
+    this.localMatch = createMatchState({
+      mode: 'ai',
+      overdriveEnabled: true,
+      quickBattle: false,
+    });
+    setPlayerFleet(this.localMatch, 1, generateDailyFleet(this.dailyDateKey));
+    this.localViewer = 0;
+    this.beginPlacement(0);
+  }
+
   private beginPlacement(player: PlayerIndex): void {
+    this.matchOutcomeRecorded = false;
+    this.newlyUnlockedThemes = [];
+    this.copiedResultCard = false;
     this.screen = 'placement';
     this.sound.setMusicLevel(0.65);
     this.sound.setPulseState(false, 0);
@@ -1243,6 +1403,23 @@ export class PrismStrikeApp {
     this.zoomLevel = this.arena.getZoom();
     this.syncSceneFromView(view, false, false);
     this.sound.setPulseState(false, 0);
+    if (!this.matchOutcomeRecorded && (this.mode === 'ai' || this.mode === 'lan')) {
+      this.matchOutcomeRecorded = true;
+      const won = view.winner === view.viewerIndex;
+      const { profile, newlyUnlockedThemes } = recordMatchOutcome(this.profile, {
+        won,
+        isOnline: this.mode === 'lan',
+        isDaily: this.isDailyMatch,
+        dailyDateKey: this.isDailyMatch ? this.dailyDateKey : undefined,
+        botDifficulty: this.mode === 'ai' ? this.botDifficulty : undefined,
+        shots: view.self.stats.shots,
+        hits: view.self.stats.hits,
+        maxCombo: view.self.stats.maxCombo,
+      });
+      this.profile = profile;
+      this.newlyUnlockedThemes = newlyUnlockedThemes;
+      savePlayerProfile(this.profile);
+    }
     if (this.mode === 'hotseat' || view.winner === view.viewerIndex) {
       this.sound.playVictory();
     } else {
@@ -1401,6 +1578,10 @@ export class PrismStrikeApp {
       this.renderHud();
       return;
     }
+    if (this.isDailyMatch) {
+      this.startDailyMatch();
+      return;
+    }
     this.startLocalMatch(this.mode);
   }
 
@@ -1409,7 +1590,11 @@ export class PrismStrikeApp {
     const view = this.displayedView;
 
     let selfLabel = t.you;
-    let enemyLabel = this.mode === 'ai' ? t.botDifficultyName[this.botDifficulty] : t.opponent;
+    let enemyLabel = this.isDailyMatch
+      ? t.dailyBadge(getDailyChallengeNumber(this.dailyDateKey))
+      : this.mode === 'ai'
+        ? t.botDifficultyName[this.botDifficulty]
+        : t.opponent;
     let placementPlayerLabel = t.you;
     let turnText = '';
     let isEnemyTurnTone = false;
@@ -1482,6 +1667,12 @@ export class PrismStrikeApp {
       emotePopoverOpen: this.emotePopoverOpen,
       emoteCooldownActive: this.emoteCooldownActive,
       activeEmote: this.activeEmote,
+      profile: this.profile,
+      profileOpen: this.profileOpen,
+      dailyDateKey: this.dailyDateKey,
+      isDailyMatch: this.isDailyMatch,
+      copiedResultCard: this.copiedResultCard,
+      newlyUnlockedThemes: this.newlyUnlockedThemes,
     });
   }
 

@@ -1,5 +1,6 @@
 import type { BotDifficulty } from './game/ai';
 import type { QuickEmoteId } from './game/engine.mjs';
+import type { ArenaThemeId, RankTierId } from './game/progression';
 
 export type Locale = 'uk' | 'en';
 
@@ -13,6 +14,30 @@ export interface Dictionary {
   modeHotseatHint: string;
   modeLan: string;
   modeLanHint: string;
+  modeDaily: (num: number) => string;
+  modeDailyHint: string;
+  modeDailyDoneBadge: (shots: number) => string;
+  modeDailyTodayBadge: string;
+  profileButtonLabel: string;
+  profileTitle: string;
+  profileClose: string;
+  profileRankLabel: string;
+  profileWins: string;
+  profileAccuracy: string;
+  profileBestCombo: string;
+  profileDailyStreak: string;
+  themesSectionTitle: string;
+  themeNames: Record<ArenaThemeId, string>;
+  themeUnlockHints: Record<ArenaThemeId, string>;
+  themeUnlockedToast: (themeName: string) => string;
+  rankNames: Record<RankTierId, string>;
+  shareResultAction: string;
+  shareResultCopied: string;
+  shareCardWin: string;
+  shareCardLoss: string;
+  shareCardShotsUnit: string;
+  shareCardComboUnit: string;
+  dailyBadge: (num: number) => string;
   botDifficultyLabel: string;
   botDifficultyName: Record<BotDifficulty, string>;
   botDifficultyBlurb: Record<BotDifficulty, string>;
@@ -22,6 +47,10 @@ export interface Dictionary {
   quickBattleHint: string;
   createRoom: string;
   joinRoom: string;
+  startBattleAction: string;
+  startDuelAction: string;
+  aiSetupHint: string;
+  hotseatSetupHint: string;
   quickMatchAction: string;
   quickMatchHint: string;
   privateRoomDivider: string;
@@ -150,14 +179,52 @@ export interface Dictionary {
 const UK: Dictionary = {
   stageAriaLabel: 'Ігрова арена PRISM STRIKE',
   localeToggleAria: 'Перемкнути мову інтерфейсу',
-  tagline:
-    'Кінетична неонова дуель на двох у 2.5D. Розгорни кристалічні резонатори щита й знищ ворожу матрицю раніше за суперника.',
+  tagline: 'Кінетична неонова 2.5D дуель кристалічних резонаторів.',
   modeAi: 'Соло проти бота',
   modeAiHint: 'Швидка партія проти тактичного ШІ з аналізом щільності поля.',
   modeHotseat: 'На одному екрані',
-  modeHotseatHint: 'Класична дуель для двох на одному пристрої із завісами приватності.',
+  modeHotseatHint: 'Класична дуель на двох на одному пристрої.',
   modeLan: 'Онлайн-арена',
-  modeLanHint: 'Швидкий пошук суперника або приватна кімната за кодом і QR.',
+  modeLanHint: 'Швидкий матч або приватна кімната за кодом і QR.',
+  modeDaily: (num) => `Щоденна Призма #${num}`,
+  modeDailyHint: 'Однакова матриця для всіх сьогодні. Знищ за мінімум ходів.',
+  modeDailyDoneBadge: (shots) => `✓ ${shots} пострілів`,
+  modeDailyTodayBadge: 'Сьогодні',
+  profileButtonLabel: 'Профіль',
+  profileTitle: 'Профіль і теми арени',
+  profileClose: 'Закрити',
+  profileRankLabel: 'Ранг',
+  profileWins: 'Перемог',
+  profileAccuracy: 'Влучність',
+  profileBestCombo: 'Макс. серія',
+  profileDailyStreak: 'Daily-серія',
+  themesSectionTitle: 'Колірні теми арени',
+  themeNames: {
+    cyber: 'Кібер-ціан',
+    solar: 'Сонячний спалах',
+    amethyst: 'Аметист порожнечі',
+    emerald: 'Смарагдова матриця',
+  },
+  themeUnlockHints: {
+    cyber: 'Доступно одразу',
+    solar: 'Відкриється за 3 перемоги',
+    amethyst: 'Переможи Архітектора або Daily',
+    emerald: 'Зроби серію 4× влучань',
+  },
+  themeUnlockedToast: (themeName) => `Відкрито тему арени: ${themeName}!`,
+  rankNames: {
+    cadet: 'Кадет',
+    operator: 'Оператор',
+    prism_master: 'Призм-майстер',
+    architect: 'Архітектор',
+  },
+  shareResultAction: 'Поділитися результатом',
+  shareResultCopied: 'Картку скопійовано',
+  shareCardWin: 'ПЕРЕМОГА',
+  shareCardLoss: 'ПОРАЗКА',
+  shareCardShotsUnit: 'пострілів',
+  shareCardComboUnit: 'серія',
+  dailyBadge: (num) => `DAILY #${num}`,
   botDifficultyLabel: 'Рівень бота',
   botDifficultyName: {
     cadet: 'Кадет',
@@ -175,6 +242,10 @@ const UK: Dictionary = {
   quickBattleHint: 'У грі на одному екрані приховує цілі власні модулі, щоб битися без пауз.',
   createRoom: 'Створити кімнату',
   joinRoom: 'Приєднатися за кодом',
+  startBattleAction: 'Почати бій',
+  startDuelAction: 'Почати дуель',
+  aiSetupHint: 'Оберіть рівень тактичного ШІ та налаштування партії.',
+  hotseatSetupHint: 'Локальна дуель на двох на одному пристрої.',
   quickMatchAction: 'Швидкий матч',
   quickMatchHint: 'Автопошук випадкового суперника онлайн',
   privateRoomDivider: 'або приватна кімната',
@@ -318,13 +389,52 @@ const UK: Dictionary = {
 const EN: Dictionary = {
   stageAriaLabel: 'PRISM STRIKE battle arena',
   localeToggleAria: 'Switch interface language',
-  tagline: 'Kinetic neon 2.5D tabletop duel. Deploy crystalline shield resonators and shatter the opposing matrix first.',
+  tagline: 'Kinetic neon 2.5D crystalline resonator duel.',
   modeAi: 'Solo vs Bot',
   modeAiHint: 'Play against a density-hunting tactical AI.',
   modeHotseat: 'Local Hotseat',
-  modeHotseatHint: 'Two players on one device with privacy transitions.',
+  modeHotseatHint: 'Classic two-player duel on a single device.',
   modeLan: 'Online Arena',
-  modeLanHint: 'Quick online matchmaking or a private room with code and QR.',
+  modeLanHint: 'Quick match or private room with code & QR.',
+  modeDaily: (num) => `Daily Prism #${num}`,
+  modeDailyHint: 'Same daily matrix for everyone. Shatter it in fewest shots.',
+  modeDailyDoneBadge: (shots) => `✓ ${shots} shots`,
+  modeDailyTodayBadge: 'Today',
+  profileButtonLabel: 'Profile',
+  profileTitle: 'Profile & Arena Themes',
+  profileClose: 'Close',
+  profileRankLabel: 'Rank',
+  profileWins: 'Wins',
+  profileAccuracy: 'Accuracy',
+  profileBestCombo: 'Best chain',
+  profileDailyStreak: 'Daily streak',
+  themesSectionTitle: 'Arena themes',
+  themeNames: {
+    cyber: 'Cyber Cyan',
+    solar: 'Solar Flare',
+    amethyst: 'Void Amethyst',
+    emerald: 'Emerald Matrix',
+  },
+  themeUnlockHints: {
+    cyber: 'Unlocked by default',
+    solar: 'Unlock with 3 wins',
+    amethyst: 'Beat Architect or a Daily',
+    emerald: 'Reach a 4× hit chain',
+  },
+  themeUnlockedToast: (themeName) => `Unlocked arena theme: ${themeName}!`,
+  rankNames: {
+    cadet: 'Cadet',
+    operator: 'Operator',
+    prism_master: 'Prism Master',
+    architect: 'Architect',
+  },
+  shareResultAction: 'Share result',
+  shareResultCopied: 'Result card copied',
+  shareCardWin: 'VICTORY',
+  shareCardLoss: 'DEFEAT',
+  shareCardShotsUnit: 'shots',
+  shareCardComboUnit: 'chain',
+  dailyBadge: (num) => `DAILY #${num}`,
   botDifficultyLabel: 'Bot level',
   botDifficultyName: {
     cadet: 'Cadet',
@@ -342,6 +452,10 @@ const EN: Dictionary = {
   quickBattleHint: 'Masks intact own resonators in Hotseat for instant turns.',
   createRoom: 'Create room',
   joinRoom: 'Join with code',
+  startBattleAction: 'Start battle',
+  startDuelAction: 'Start duel',
+  aiSetupHint: 'Choose tactical AI difficulty and match rules.',
+  hotseatSetupHint: 'Local two-player duel on a single device.',
   quickMatchAction: 'Quick Match',
   quickMatchHint: 'Auto-match with a random online opponent',
   privateRoomDivider: 'or private room',

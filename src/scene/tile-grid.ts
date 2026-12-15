@@ -197,6 +197,10 @@ export class TileGrid {
     if (this.rimMesh.instanceColor) this.rimMesh.instanceColor.needsUpdate = true;
   }
 
+  setAccentColor(hex: number): void {
+    this.accent.setHex(hex);
+  }
+
   getCell(row: number, col: number): TileCellState | undefined {
     return this.cells[row]?.[col];
   }

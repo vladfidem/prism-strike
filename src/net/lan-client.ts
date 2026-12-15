@@ -5,6 +5,7 @@ import type {
   GridCoord,
   PlacedResonator,
   PlayerIndex,
+  QuickEmoteId,
   TurnAction,
 } from '../game/engine.mjs';
 
@@ -41,11 +42,44 @@ export type LanServerEvent =
       overdriveEnabled: boolean;
       connectedCount: number;
     }
+  | { type: 'queue_waiting'; overdriveEnabled: boolean }
+  | {
+      type: 'match_found';
+      code: string;
+      token: string;
+      playerIndex: PlayerIndex;
+      overdriveEnabled: boolean;
+    }
   | { type: 'peer_joined'; code: string; connectedCount: number }
   | { type: 'peer_reconnecting'; code: string; graceMs: number }
   | { type: 'peer_reconnected'; code: string; connectedCount: number }
-  | { type: 'state'; code: string; connectedCount: number; state: ClientMatchView }
-  | { type: 'action_resolved'; code: string; result: Extract<ActionResult, { ok: true }>; state: ClientMatchView }
+  | {
+      type: 'state';
+      code: string;
+      connectedCount: number;
+      state: ClientMatchView;
+      turnRemainingMs?: number | null;
+      turnDurationMs?: number;
+    }
+  | {
+      type: 'action_resolved';
+      code: string;
+      result: Extract<ActionResult, { ok: true }>;
+      state: ClientMatchView;
+      autoFired?: boolean;
+      turnRemainingMs?: number | null;
+      turnDurationMs?: number;
+    }
+  | {
+      type: 'turn_timeout';
+      code: string;
+      playerIndex: PlayerIndex;
+      forfeited: boolean;
+      state: ClientMatchView;
+      turnRemainingMs?: number | null;
+      turnDurationMs?: number;
+    }
+  | { type: 'emote'; code: string; emoteId: QuickEmoteId; fromPlayer: PlayerIndex }
   | { type: 'ghost_cursor'; coord: GridCoord | null }
   | { type: 'rematch_requested' }
   | { type: 'peer_left'; code: string }
@@ -86,6 +120,7 @@ export class LanClient {
   private lastHoverKey = '';
   private closedManually = false;
   private session: { code: string; sessionToken: string } | null = null;
+  private queuedOverdrive: boolean | null = null;
   private reconnectTimer: number | null = null;
   private heartbeatTimer: number | null = null;
   private reconnectAttempt = 0;
@@ -137,12 +172,32 @@ export class LanClient {
           const parsed = JSON.parse(String(ev.data)) as LanServerEvent | { type: 'pong'; ts?: number };
           if (parsed.type === 'pong') return;
 
+          if (parsed.type === 'match_found') {
+            this.queuedOverdrive = null;
+            this.session = { code: parsed.code, sessionToken: parsed.token };
+            this.reconnectAttempt = 0;
+            this.onEvent(parsed);
+            void this.openSocket({ action: 'resume', code: parsed.code, token: parsed.token }).catch(() => {
+              this.scheduleReconnect();
+            });
+            return;
+          }
+
+          if (parsed.type === 'error' && parsed.reason === 'match-retry' && this.queuedOverdrive !== null) {
+            const od = this.queuedOverdrive;
+            void this.openSocket({ action: 'quickmatch', overdrive: od ? '1' : '0' }).catch(() => {
+              this.queuedOverdrive = null;
+              this.onEvent({ type: 'error', reason: 'matchmaking-unavailable' });
+            });
+            return;
+          }
+
           if (
             (parsed.type === 'room_created' || parsed.type === 'room_joined' || parsed.type === 'room_resumed') &&
             parsed.sessionToken
           ) {
             this.session = { code: parsed.code, sessionToken: parsed.sessionToken };
-            if (parsed.type === 'room_resumed') {
+            if (parsed.type === 'room_resumed' && this.reconnectAttempt > 0) {
               this.reconnectAttempt = 0;
               this.onEvent({ type: 'reconnected' });
             }
@@ -170,9 +225,10 @@ export class LanClient {
       });
 
       ws.addEventListener('close', () => {
-        if (this.ws === ws) {
-          this.ws = null;
+        if (this.ws !== ws) {
+          return;
         }
+        this.ws = null;
         if (this.heartbeatTimer !== null) {
           window.clearInterval(this.heartbeatTimer);
           this.heartbeatTimer = null;
@@ -181,6 +237,7 @@ export class LanClient {
           if (this.session) {
             this.scheduleReconnect();
           } else {
+            this.queuedOverdrive = null;
             this.onEvent({ type: 'disconnected' });
           }
         }
@@ -224,11 +281,22 @@ export class LanClient {
   }
 
   async createRoom(overdriveEnabled: boolean): Promise<void> {
+    this.queuedOverdrive = null;
     await this.connectFresh({ action: 'create', overdrive: overdriveEnabled ? '1' : '0' });
   }
 
+  async quickMatch(overdriveEnabled: boolean): Promise<void> {
+    this.queuedOverdrive = overdriveEnabled;
+    await this.connectFresh({ action: 'quickmatch', overdrive: overdriveEnabled ? '1' : '0' });
+  }
+
   async joinRoom(code: string): Promise<void> {
+    this.queuedOverdrive = null;
     await this.connectFresh({ action: 'join', code: code.trim().toUpperCase().slice(0, 4) });
+  }
+
+  sendEmote(emoteId: QuickEmoteId): void {
+    this.send({ type: 'emote', emoteId });
   }
 
   submitFleet(resonators: PlacedResonator[]): void {
@@ -255,14 +323,16 @@ export class LanClient {
   }
 
   disconnect(): void {
+    const wasQueuing = this.queuedOverdrive !== null;
     this.closedManually = true;
     this.lastHoverKey = '';
     this.session = null;
+    this.queuedOverdrive = null;
     this.reconnectAttempt = 0;
     this.clearTimers();
     if (this.ws) {
       if (this.ws.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify({ type: 'leave' }));
+        this.ws.send(JSON.stringify({ type: wasQueuing ? 'cancel_queue' : 'leave' }));
       }
       this.ws.close();
       this.ws = null;

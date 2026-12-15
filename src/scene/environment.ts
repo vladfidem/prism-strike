@@ -18,6 +18,7 @@ export interface ArenaEnvironment {
     trayShown?: number,
   ) => void;
   applyQuality: (renderer: THREE.WebGLRenderer, profile: ResolvedQualityProfile) => void;
+  setThemeColors: (primaryHex: number, secondaryHex: number, bgHex: number) => void;
   rebuildEnvMap: (renderer: THREE.WebGLRenderer) => void;
   dispose: () => void;
 }
@@ -84,6 +85,8 @@ const HORIZON_FRAG = /* glsl */ `
   uniform vec3 uSelfBoard;
   uniform vec3 uEnemyBoard;
   uniform vec3 uTrayBoard;
+  uniform vec3 uPrimaryTint;
+  uniform vec3 uSecondaryTint;
   varying vec3 vWorldPos;
 
   float sdRoundedBox(vec2 p, vec2 halfSize, float radius) {
@@ -141,8 +144,8 @@ const HORIZON_FRAG = /* glsl */ `
     float enemyGlow = exp(-dEnemy * 0.15) * clamp(uEnemyBoard.z, 0.0, 1.0);
     float trayGlow = exp(-dTray * 0.18) * clamp(uTrayBoard.z, 0.0, 1.0);
 
-    vec3 cyanTint = vec3(0.07, 0.94, 1.0);
-    vec3 magentaTint = vec3(1.0, 0.18, 0.86);
+    vec3 cyanTint = uPrimaryTint;
+    vec3 magentaTint = uSecondaryTint;
     vec3 baseGrad = mix(cyanTint, magentaTint, smoothstep(-18.0, 18.0, xz.x));
 
     float pulse = 0.78 + 0.22 * sin(dist * 0.26 - uTime * 1.1);
@@ -155,12 +158,17 @@ const HORIZON_FRAG = /* glsl */ `
   }
 `;
 
-function createDustGeometry(count: number): { geo: THREE.BufferGeometry; speeds: Float32Array } {
+function createDustGeometry(
+  count: number,
+  primaryHex = 0x12f2ff,
+  secondaryHex = 0xff2bd6,
+): { geo: THREE.BufferGeometry; speeds: Float32Array; mixWeights: Float32Array } {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const speeds = new Float32Array(count);
-  const c1 = new THREE.Color(0x12f2ff);
-  const c2 = new THREE.Color(0xff2bd6);
+  const mixWeights = new Float32Array(count);
+  const c1 = new THREE.Color(primaryHex);
+  const c2 = new THREE.Color(secondaryHex);
   const tmp = new THREE.Color();
 
   let seed = 9001;
@@ -174,7 +182,9 @@ function createDustGeometry(count: number): { geo: THREE.BufferGeometry; speeds:
     positions[i * 3 + 1] = -2.8 + rnd() * 14.5;
     positions[i * 3 + 2] = (rnd() - 0.5) * 50;
     speeds[i] = 0.12 + (i % 7) * 0.032;
-    tmp.copy(c1).lerp(c2, rnd());
+    const w = rnd();
+    mixWeights[i] = w;
+    tmp.copy(c1).lerp(c2, w);
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
     colors[i * 3 + 2] = tmp.b;
@@ -185,7 +195,7 @@ function createDustGeometry(count: number): { geo: THREE.BufferGeometry; speeds:
   posAttr.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('position', posAttr);
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return { geo, speeds };
+  return { geo, speeds, mixWeights };
 }
 
 export function createArenaEnvironment(
@@ -210,6 +220,8 @@ export function createArenaEnvironment(
       uSelfBoard: { value: new THREE.Vector3(-7.25, 0, 1) },
       uEnemyBoard: { value: new THREE.Vector3(7.25, 0, 1) },
       uTrayBoard: { value: new THREE.Vector3(6.85, 0, 0) },
+      uPrimaryTint: { value: new THREE.Color(0x12f2ff) },
+      uSecondaryTint: { value: new THREE.Color(0xff2bd6) },
     },
   });
   const horizonGrid = new THREE.Mesh(gridGeo, gridMat);
@@ -233,6 +245,11 @@ export function createArenaEnvironment(
   scene.add(bokehPoints);
 
   let currentStarCount = profile.starCount;
+  let themePrimaryHex = 0x12f2ff;
+  let themeSecondaryHex = 0xff2bd6;
+  const scratchC1 = new THREE.Color();
+  const scratchC2 = new THREE.Color();
+  const scratchTmp = new THREE.Color();
 
   return {
     get envMap() {
@@ -265,11 +282,36 @@ export function createArenaEnvironment(
     applyQuality(_renderer, nextProfile) {
       if (nextProfile.starCount !== currentStarCount) {
         currentStarCount = nextProfile.starCount;
-        const nextDust = createDustGeometry(nextProfile.starCount);
+        const nextDust = createDustGeometry(nextProfile.starCount, themePrimaryHex, themeSecondaryHex);
         bokehPoints.geometry = nextDust.geo;
         dust.geo.dispose();
         dust = nextDust;
       }
+    },
+    setThemeColors(primaryHex, secondaryHex, bgHex) {
+      themePrimaryHex = primaryHex;
+      themeSecondaryHex = secondaryHex;
+      (gridMat.uniforms.uPrimaryTint!.value as THREE.Color).setHex(primaryHex);
+      (gridMat.uniforms.uSecondaryTint!.value as THREE.Color).setHex(secondaryHex);
+      if (scene.background instanceof THREE.Color) {
+        scene.background.setHex(bgHex);
+      }
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.setHex(bgHex);
+      }
+      scratchC1.setHex(primaryHex);
+      scratchC2.setHex(secondaryHex);
+      const colorAttr = dust.geo.attributes.color as THREE.BufferAttribute;
+      const arr = colorAttr.array as Float32Array;
+      const weights = dust.mixWeights;
+      for (let i = 0; i < currentStarCount; i += 1) {
+        scratchTmp.copy(scratchC1).lerp(scratchC2, weights[i]!);
+        const i3 = i * 3;
+        arr[i3] = scratchTmp.r;
+        arr[i3 + 1] = scratchTmp.g;
+        arr[i3 + 2] = scratchTmp.b;
+      }
+      colorAttr.needsUpdate = true;
     },
     rebuildEnvMap(r) {
       const old = envMap;

@@ -1,10 +1,18 @@
 import type { BotDifficulty } from '../game/ai';
 import {
   OVERDRIVE_MAX,
+  QUICK_EMOTES,
   RESONATOR_CATALOG,
   type FleetStatusEntry,
   type ResonatorType,
 } from '../game/engine.mjs';
+import {
+  ARENA_THEMES,
+  getDailyChallengeNumber,
+  getProfileAccuracy,
+  getRankTier,
+  isThemeUnlocked,
+} from '../game/progression';
 import type { Dictionary } from '../i18n';
 import { MAX_ZOOM, MIN_ZOOM } from '../scene/camera-rig';
 import type { QualityPreset } from '../scene/quality';
@@ -36,6 +44,25 @@ function cameraViewIconSvg(topdown: boolean): string {
   }
   // Angled 3D isometric plane icon
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 3.5 21 8.5 12 13.5 3 8.5 12 3.5"/><polyline points="3 13.5 12 18.5 21 13.5"/></svg>`;
+}
+
+function emoteIconSvg(): string {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
+}
+
+function trophyIconSvg(): string {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4a2 2 0 0 0 0 4h3"/><path d="M17 6h3a2 2 0 0 1 0 4h-3"/></svg>`;
+}
+
+export function formatTurnTimer(secondsLeft: number): string {
+  return `${Math.max(0, Math.ceil(secondsLeft))}s`;
+}
+
+export function formatMatchmakingElapsed(elapsedSec: number): string {
+  const safe = Math.max(0, Math.floor(elapsedSec));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 function renderFleetPips(status: FleetStatusEntry[]): string {
@@ -140,13 +167,35 @@ function renderSettingsPopover(snap: HudSnapshot, t: Dictionary): string {
 export function renderUtilities(
   snap: HudSnapshot,
   t: Dictionary,
-  options: { includeLeave: boolean; includeZoomInline: boolean; showDirectLang?: boolean; includeViewToggle?: boolean },
+  options: {
+    includeLeave: boolean;
+    includeZoomInline: boolean;
+    showDirectLang?: boolean;
+    includeViewToggle?: boolean;
+    showProfileBtn?: boolean;
+  },
 ): string {
   const isTopDown = snap.cameraViewMode === 'topdown';
+  const rankTier = getRankTier(snap.profile);
   return `
     <div class="utility-bar hud-interactive">
       ${options.includeZoomInline ? renderZoomControls(snap.zoom, t, 'zoom-bar--inline') : ''}
       <div class="utility-actions">
+        ${
+          options.showProfileBtn
+            ? `<button
+                type="button"
+                class="icon-btn profile-pill ${snap.profileOpen ? 'is-open' : ''}"
+                data-action="toggle-profile"
+                aria-expanded="${snap.profileOpen ? 'true' : 'false'}"
+                aria-label="${escapeHtml(t.profileButtonLabel)}"
+                title="${escapeHtml(t.profileTitle)}"
+              >
+                ${trophyIconSvg()}
+                <span>${escapeHtml(t.rankNames[rankTier])}</span>
+              </button>`
+            : ''
+        }
         ${
           options.includeViewToggle
             ? `<button
@@ -259,43 +308,129 @@ function renderShutterBars(): string {
   return `<div class="curtain-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>`;
 }
 
+export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
+  if (!snap.profileOpen) return '';
+  const rank = getRankTier(snap.profile);
+  const accuracy = getProfileAccuracy(snap.profile);
+  const themesHtml = ARENA_THEMES.map((theme) => {
+    const unlocked = isThemeUnlocked(snap.profile, theme.id);
+    const active = snap.profile.selectedTheme === theme.id;
+    return `
+      <button
+        type="button"
+        class="theme-card ${active ? 'is-active' : ''} ${unlocked ? '' : 'is-locked'}"
+        data-theme-id="${theme.id}"
+        ${unlocked ? '' : 'disabled'}
+      >
+        <span class="theme-swatches" aria-hidden="true">
+          <i style="background:${theme.swatchA}"></i>
+          <i style="background:${theme.swatchB}"></i>
+        </span>
+        <span class="theme-card__meta">
+          <strong>${escapeHtml(t.themeNames[theme.id])}</strong>
+          <small>${escapeHtml(t.themeUnlockHints[theme.id])}</small>
+        </span>
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <div class="modal-backdrop hud-interactive" data-backdrop-profile="1" role="dialog" aria-modal="true" aria-label="${escapeHtml(t.profileTitle)}">
+      <div class="modal-card modal-card--profile">
+        <div class="profile-head">
+          <h3>${escapeHtml(t.profileTitle)}</h3>
+          <span class="rank-badge">${escapeHtml(t.profileRankLabel)}: ${escapeHtml(t.rankNames[rank])}</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box"><strong>${snap.profile.wins}</strong><span>${escapeHtml(t.profileWins)}</span></div>
+          <div class="stat-box"><strong>${accuracy}%</strong><span>${escapeHtml(t.profileAccuracy)}</span></div>
+          <div class="stat-box"><strong>${snap.profile.bestCombo}×</strong><span>${escapeHtml(t.profileBestCombo)}</span></div>
+          <div class="stat-box"><strong>${snap.profile.dailyStreak}</strong><span>${escapeHtml(t.profileDailyStreak)}</span></div>
+        </div>
+        <div class="themes-section">
+          <div class="themes-section__title">${escapeHtml(t.themesSectionTitle)}</div>
+          <div class="themes-grid">${themesHtml}</div>
+        </div>
+        <div class="card-actions">
+          <button type="button" class="btn btn--primary" data-action="toggle-profile">${escapeHtml(t.profileClose)}</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
-  const levels: BotDifficulty[] = ['cadet', 'operator', 'architect'];
+  const dailyNum = getDailyChallengeNumber(snap.dailyDateKey);
+  const dailyRec = snap.profile.dailyHistory[snap.dailyDateKey];
+  const dailyBadge = dailyRec?.won ? t.modeDailyDoneBadge(dailyRec.shots) : t.modeDailyTodayBadge;
   return `
     <p class="brand-tagline">${escapeHtml(t.tagline)}</p>
     <div class="mode-list">
-      <div class="bot-mode-group">
-        <button type="button" class="mode-btn" data-action="start-ai">
-          <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
-          <span class="mode-btn__hint">${escapeHtml(t.botDifficultyBlurb[snap.botDifficulty])}</span>
-        </button>
-        <div class="bot-level-bar" role="radiogroup" aria-label="${escapeHtml(t.botDifficultyLabel)}">
-          ${levels
-            .map(
-              (lvl) => `
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked="${snap.botDifficulty === lvl ? 'true' : 'false'}"
-                  class="bot-level-btn ${snap.botDifficulty === lvl ? 'is-active' : ''}"
-                  data-set-bot-difficulty="${lvl}"
-                >
-                  ${escapeHtml(t.botDifficultyName[lvl])}
-                </button>
-              `,
-            )
-            .join('')}
-        </div>
-      </div>
-      <button type="button" class="mode-btn mode-btn--hotseat" data-action="start-hotseat">
-        <span class="mode-btn__title">${escapeHtml(t.modeHotseat)}</span>
-        <span class="mode-btn__hint">${escapeHtml(t.modeHotseatHint)}</span>
+      <button type="button" class="mode-btn mode-btn--daily" data-action="start-daily">
+        <span class="mode-btn__head">
+          <span class="mode-btn__title">${escapeHtml(t.modeDaily(dailyNum))}</span>
+          <span class="daily-pill ${dailyRec?.won ? 'is-done' : ''}">${escapeHtml(dailyBadge)}</span>
+        </span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeDailyHint)}</span>
       </button>
       <button type="button" class="mode-btn mode-btn--lan" data-action="open-lan">
         <span class="mode-btn__title">${escapeHtml(t.modeLan)}</span>
         <span class="mode-btn__hint">${escapeHtml(t.modeLanHint)}</span>
       </button>
+      <button type="button" class="mode-btn" data-action="open-ai">
+        <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeAiHint)}</span>
+      </button>
+      <button type="button" class="mode-btn mode-btn--hotseat" data-action="open-hotseat">
+        <span class="mode-btn__title">${escapeHtml(t.modeHotseat)}</span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeHotseatHint)}</span>
+      </button>
     </div>
+  `;
+}
+
+export function renderAiSetupBody(snap: HudSnapshot, t: Dictionary): string {
+  const levels: BotDifficulty[] = ['cadet', 'operator', 'architect'];
+  return `
+    <p class="brand-tagline">${escapeHtml(t.aiSetupHint)}</p>
+    <div class="submenu-section">
+      <div class="submenu-label">${escapeHtml(t.botDifficultyLabel)}</div>
+      <div class="bot-level-stack" role="radiogroup" aria-label="${escapeHtml(t.botDifficultyLabel)}">
+        ${levels
+          .map(
+            (lvl) => `
+              <button
+                type="button"
+                role="radio"
+                aria-checked="${snap.botDifficulty === lvl ? 'true' : 'false'}"
+                class="bot-level-card ${snap.botDifficulty === lvl ? 'is-active' : ''}"
+                data-set-bot-difficulty="${lvl}"
+              >
+                <strong>${escapeHtml(t.botDifficultyName[lvl])}</strong>
+                <small>${escapeHtml(t.botDifficultyBlurb[lvl])}</small>
+              </button>
+            `,
+          )
+          .join('')}
+      </div>
+    </div>
+    <label class="toggle-row">
+      <input type="checkbox" data-toggle="overdrive" ${snap.overdriveEnabled ? 'checked' : ''} />
+      <span>
+        <span class="toggle-row__label">${escapeHtml(t.overdriveLabel)}</span>
+        <span class="toggle-row__hint">${escapeHtml(t.overdriveHint)}</span>
+      </span>
+    </label>
+    <button type="button" class="btn btn--primary" data-action="start-ai">
+      ${escapeHtml(t.startBattleAction)}
+    </button>
+    <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>
+  `;
+}
+
+export function renderHotseatSetupBody(snap: HudSnapshot, t: Dictionary): string {
+  return `
+    <p class="brand-tagline">${escapeHtml(t.hotseatSetupHint)}</p>
     <div class="lobby-toggles">
       <label class="toggle-row">
         <input type="checkbox" data-toggle="overdrive" ${snap.overdriveEnabled ? 'checked' : ''} />
@@ -312,6 +447,10 @@ export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
         </span>
       </label>
     </div>
+    <button type="button" class="btn btn--primary" data-action="start-hotseat">
+      ${escapeHtml(t.startDuelAction)}
+    </button>
+    <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>
   `;
 }
 
@@ -319,8 +458,12 @@ export function renderLanSetupBody(snap: HudSnapshot, t: Dictionary): string {
   return `
     <p class="brand-tagline">${escapeHtml(t.openOnWifiHint)}</p>
     ${snap.lanError ? `<div class="error-banner" role="alert">${escapeHtml(snap.lanError)}</div>` : ''}
-    <button type="button" class="btn btn--primary" data-action="lan-create" ${snap.lanBusy ? 'disabled' : ''}>
-      ${escapeHtml(t.createRoom)}
+    <button type="button" class="btn btn--primary btn--quickmatch" data-action="quick-match" ${snap.lanBusy ? 'disabled' : ''}>
+      <span class="quickmatch-btn__title">
+        <span class="radar-dot" aria-hidden="true"></span>
+        ${escapeHtml(t.quickMatchAction)}
+      </span>
+      <span class="quickmatch-btn__hint">${escapeHtml(t.quickMatchHint)}</span>
     </button>
     <label class="toggle-row">
       <input type="checkbox" data-toggle="overdrive" ${snap.overdriveEnabled ? 'checked' : ''} />
@@ -329,6 +472,10 @@ export function renderLanSetupBody(snap: HudSnapshot, t: Dictionary): string {
         <span class="toggle-row__hint">${escapeHtml(t.overdriveHint)}</span>
       </span>
     </label>
+    <div class="section-divider"><span>${escapeHtml(t.privateRoomDivider)}</span></div>
+    <button type="button" class="btn" data-action="lan-create" ${snap.lanBusy ? 'disabled' : ''}>
+      ${escapeHtml(t.createRoom)}
+    </button>
     <form class="lan-form-row" data-form="lan-join">
       <input
         id="lan-code-input"
@@ -346,6 +493,34 @@ export function renderLanSetupBody(snap: HudSnapshot, t: Dictionary): string {
       </button>
     </form>
     <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>
+  `;
+}
+
+export function renderLanMatchmakingBody(snap: HudSnapshot, t: Dictionary): string {
+  return `
+    <div class="matchmaking-card">
+      <div class="radar-spinner" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <h2 class="matchmaking-title">${escapeHtml(t.matchmakingTitle)}</h2>
+      <div class="matchmaking-meta">
+        <span class="matchmaking-timer" data-queue-timer>${escapeHtml(formatMatchmakingElapsed(snap.matchmakingElapsedSec))}</span>
+        ${snap.overdriveEnabled ? `<span class="room-chip">${escapeHtml(t.overdriveLabel)}</span>` : ''}
+      </div>
+      <p class="brand-tagline">${escapeHtml(snap.matchmakingSlow ? t.matchmakingSlowHint : t.matchmakingHint)}</p>
+      <div class="card-actions">
+        ${
+          snap.matchmakingSlow
+            ? `<button type="button" class="btn btn--primary" data-action="matchmaking-bot">
+                ${escapeHtml(t.matchmakingPlayBot)}
+              </button>`
+            : ''
+        }
+        <button type="button" class="btn" data-action="cancel-quick-match">
+          ${escapeHtml(t.matchmakingCancel)}
+        </button>
+      </div>
+    </div>
   `;
 }
 
@@ -505,18 +680,47 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
           : t.defeatTitle;
     const stats = snap.mode === 'hotseat' && view.winner !== view.viewerIndex ? view.enemy.stats : view.self.stats;
     const accuracy = stats.shots > 0 ? Math.round((stats.hits / stats.shots) * 100) : 0;
+    const forfeitText =
+      snap.forfeitOutcome === 'won'
+        ? t.victoryForfeitHint
+        : snap.forfeitOutcome === 'lost'
+          ? t.defeatForfeitHint
+          : null;
+    const endgameEmotesHtml =
+      snap.mode === 'lan'
+        ? `<div class="emote-row emote-row--endgame">
+            ${QUICK_EMOTES.map(
+              (id) =>
+                `<button type="button" class="emote-pill" data-emote="${id}" ${snap.emoteCooldownActive ? 'disabled' : ''}>${escapeHtml(t.emoteLabels[id])}</button>`,
+            ).join('')}
+          </div>`
+        : '';
+    const dailyNum = getDailyChallengeNumber(snap.dailyDateKey);
+    const unlockBannerHtml =
+      snap.newlyUnlockedThemes.length > 0
+        ? `<div class="unlock-banner">${escapeHtml(
+            t.themeUnlockedToast(snap.newlyUnlockedThemes.map((id) => t.themeNames[id]).join(', ')),
+          )}</div>`
+        : '';
     overlayHtml = `
       <div class="curtain-overlay curtain-overlay--endgame hud-interactive">
         <div class="curtain-card">
+          ${snap.isDailyMatch ? `<span class="daily-pill daily-pill--endgame">${escapeHtml(t.dailyBadge(dailyNum))}</span>` : ''}
           <h2>${escapeHtml(heading)}</h2>
+          ${forfeitText ? `<p class="forfeit-note">${escapeHtml(forfeitText)}</p>` : ''}
+          ${unlockBannerHtml}
           <div class="stats-grid">
             <div class="stat-box"><strong>${stats.shots}</strong><span>${escapeHtml(t.statShots)}</span></div>
             <div class="stat-box"><strong>${accuracy}%</strong><span>${escapeHtml(t.statAccuracy)}</span></div>
             <div class="stat-box"><strong>${stats.maxCombo}×</strong><span>${escapeHtml(t.statMaxCombo)}</span></div>
             <div class="stat-box"><strong>${stats.shattered}</strong><span>${escapeHtml(t.statShattered)}</span></div>
           </div>
+          ${endgameEmotesHtml}
           ${snap.waitingRematch ? `<p class="waiting-note">${escapeHtml(t.waitingRematch)}</p>` : ''}
           <div class="card-actions">
+            <button type="button" class="btn btn--gold" data-action="share-result">
+              ${escapeHtml(snap.copiedResultCard ? t.shareResultCopied : t.shareResultAction)}
+            </button>
             <button type="button" class="btn btn--primary" data-action="rematch" ${snap.waitingRematch ? 'disabled' : ''}>
               ${escapeHtml(t.rematchAction)}
             </button>
@@ -561,7 +765,15 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
           : '<div></div>'
       }
       <div class="turn-pill-stack">
-        <div class="turn-pill ${snap.isEnemyTurnTone ? 'turn-pill--enemy' : ''}">${escapeHtml(snap.turnText)}</div>
+        <div class="turn-pill ${snap.isEnemyTurnTone ? 'turn-pill--enemy' : ''}">
+          <span>${escapeHtml(snap.turnText)}</span>
+          ${
+            snap.mode === 'lan' && snap.screen === 'battle'
+              ? `<span class="turn-timer ${snap.turnSecondsLeft === null ? 'is-hidden' : ''} ${snap.turnSecondsLeft !== null && snap.turnSecondsLeft <= 8 ? 'is-urgent' : ''}" data-turn-timer>${snap.turnSecondsLeft !== null ? escapeHtml(formatTurnTimer(snap.turnSecondsLeft)) : ''}</span>`
+              : ''
+          }
+        </div>
+        ${snap.turnNotice ? `<div class="turn-notice-chip">${escapeHtml(snap.turnNotice)}</div>` : ''}
         ${combo >= 2 && isMyTurn ? `<div class="combo-chip">${escapeHtml(t.popupChain(combo))}</div>` : ''}
         ${snap.ghostActive ? `<div class="ghost-chip">${escapeHtml(t.ghostLock)}</div>` : ''}
         ${snap.reconnecting ? `<div class="reconnect-chip">${escapeHtml(t.reconnectingNotice)}</div>` : ''}
@@ -637,8 +849,43 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
             </section>`
           : '<div></div>'
       }
+      ${
+        snap.mode === 'lan' && snap.screen === 'battle'
+          ? `<div class="emote-anchor hud-interactive">
+              ${
+                snap.emotePopoverOpen
+                  ? `<div class="emote-popover" role="menu" aria-label="${escapeHtml(t.emotesLabel)}">
+                      ${QUICK_EMOTES.map(
+                        (id) =>
+                          `<button type="button" class="emote-pill" data-emote="${id}" ${snap.emoteCooldownActive ? 'disabled' : ''}>${escapeHtml(t.emoteLabels[id])}</button>`,
+                      ).join('')}
+                    </div>`
+                  : ''
+              }
+              <button
+                type="button"
+                class="icon-btn emote-toggle-btn ${snap.emotePopoverOpen ? 'is-open' : ''}"
+                data-action="toggle-emotes"
+                aria-expanded="${snap.emotePopoverOpen ? 'true' : 'false'}"
+                aria-label="${escapeHtml(t.emotesLabel)}"
+                title="${escapeHtml(t.emotesLabel)}"
+              >
+                ${emoteIconSvg()}
+                <span class="emote-toggle-btn__label">${escapeHtml(t.emotesLabel)}</span>
+              </button>
+            </div>`
+          : ''
+      }
       ${snap.screen === 'battle' ? renderZoomControls(snap.zoom, t, 'zoom-bar--desktop') : ''}
     </footer>
+    ${
+      snap.activeEmote
+        ? `<div class="emote-toast emote-toast--${snap.activeEmote.side}" data-emote-key="${snap.activeEmote.key}" role="status" aria-live="polite">
+            <span class="emote-toast__sender">${escapeHtml(snap.activeEmote.side === 'self' ? snap.selfLabel : snap.enemyLabel)}</span>
+            <span class="emote-toast__text">${escapeHtml(snap.activeEmote.text)}</span>
+          </div>`
+        : ''
+    }
     ${overlayHtml}
     ${renderLeaveConfirmModal(snap, t)}
   `;

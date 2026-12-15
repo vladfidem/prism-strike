@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDefaultProfile } from '../src/game/progression';
 import { HudView, type HudActions, type HudSnapshot } from '../src/ui/hud';
 
 interface FakeButton {
@@ -82,6 +83,20 @@ function makeBattleSnapshot(zoom = 1.0): HudSnapshot {
     waitingRematch: false,
     peerDisconnected: false,
     peerLeftOpenRoom: false,
+    matchmakingElapsedSec: 0,
+    matchmakingSlow: false,
+    turnSecondsLeft: null,
+    turnNotice: null,
+    forfeitOutcome: null,
+    emotePopoverOpen: false,
+    emoteCooldownActive: false,
+    activeEmote: null,
+    profile: createDefaultProfile(),
+    profileOpen: false,
+    dailyDateKey: '2026-12-15',
+    isDailyMatch: false,
+    copiedResultCard: false,
+    newlyUnlockedThemes: [],
   };
 }
 

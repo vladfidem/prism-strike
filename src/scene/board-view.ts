@@ -112,7 +112,7 @@ export class BoardView {
   readonly side: BoardSide;
   readonly hitPlane: THREE.Mesh;
 
-  private readonly accentHex: number;
+  private accentHex: number;
   private readonly accentColor: THREE.Color;
   private readonly anisotropy: number;
   private readonly tileGrid: TileGrid;
@@ -381,6 +381,14 @@ export class BoardView {
 
   setActiveEmphasis(active: boolean): void {
     this.activeTurnBoost = active ? 1 : 0;
+  }
+
+  setAccentColor(hex: number): void {
+    this.accentHex = hex;
+    this.accentColor.setHex(hex);
+    (this.rimTubeMat.uniforms.uColor!.value as THREE.Color).copy(this.accentColor);
+    (this.strutTubeMat.uniforms.uColor!.value as THREE.Color).copy(this.accentColor);
+    this.tileGrid.setAccentColor(hex);
   }
 
   /** Smoothly position and show/hide the board (0 drops & shrinks cleanly out of sight). */

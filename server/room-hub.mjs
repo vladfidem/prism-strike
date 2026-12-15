@@ -3,14 +3,18 @@ import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import {
   BOARD_SIZE,
+  QUICK_EMOTES,
   createMatchState,
+  forfeitMatch,
   performAction,
+  pickAutoShotCoord,
   setPlayerFleet,
   toClientView,
 } from '../src/game/engine.mjs';
 import { buildLanOrigin } from './network.mjs';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const MAX_CONSECUTIVE_TIMEOUTS = 2;
 
 function generateRoomCode(existing) {
   for (let i = 0; i < 200; i += 1) {
@@ -36,11 +40,101 @@ function sendJson(ws, payload) {
 export function createLanHub(options = {}) {
   const heartbeatMs = options.heartbeatMs ?? 25000;
   const reconnectGraceMs = options.reconnectGraceMs ?? 25000;
+  const turnTimeMs = options.turnTimeMs ?? 30000;
+  const emoteCooldownMs = options.emoteCooldownMs ?? 2500;
   const getPublicUrl = options.getPublicUrl ?? (() => process.env.PUBLIC_URL || '');
 
   const rooms = new Map();
   const metaBySocket = new WeakMap();
+  const matchQueues = { classic: [], overdrive: [] };
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+
+  const removeFromQueues = (ws) => {
+    for (const key of ['classic', 'overdrive']) {
+      const idx = matchQueues[key].indexOf(ws);
+      if (idx !== -1) matchQueues[key].splice(idx, 1);
+    }
+  };
+
+  const clearTurnTimer = (room) => {
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+    room.turnDeadlineAt = null;
+  };
+
+  const getTurnTimerFields = (room, now = Date.now()) => {
+    if (room.match.phase === 'battle' && typeof room.turnDeadlineAt === 'number') {
+      return {
+        turnRemainingMs: Math.max(0, room.turnDeadlineAt - now),
+        turnDurationMs: turnTimeMs,
+      };
+    }
+    return {
+      turnRemainingMs: null,
+      turnDurationMs: turnTimeMs,
+    };
+  };
+
+  const armTurnTimer = (room) => {
+    clearTurnTimer(room);
+    if (turnTimeMs <= 0 || room.match.phase !== 'battle') return;
+    if (!room.sockets[0] || !room.sockets[1]) return;
+
+    room.turnDeadlineAt = Date.now() + turnTimeMs;
+    room.turnTimer = setTimeout(() => {
+      room.turnTimer = null;
+      room.turnDeadlineAt = null;
+      if (room.match.phase !== 'battle' || !room.sockets[0] || !room.sockets[1]) return;
+
+      const activeSlot = room.match.activePlayer;
+      room.consecutiveTimeouts[activeSlot] += 1;
+
+      if (room.consecutiveTimeouts[activeSlot] >= MAX_CONSECUTIVE_TIMEOUTS) {
+        forfeitMatch(room.match, activeSlot);
+        room.sockets.forEach((sock, idx) => {
+          if (!sock) return;
+          sendJson(sock, {
+            type: 'turn_timeout',
+            code: room.code,
+            playerIndex: activeSlot,
+            forfeited: true,
+            state: toClientView(room.match, idx),
+            turnRemainingMs: null,
+            turnDurationMs: turnTimeMs,
+          });
+        });
+        return;
+      }
+
+      const defenderSlot = activeSlot === 0 ? 1 : 0;
+      const coord = pickAutoShotCoord(room.match.players[defenderSlot].board);
+      if (!coord) return;
+      const result = performAction(room.match, activeSlot, { kind: 'fire', row: coord.row, col: coord.col });
+      if (!result.ok) return;
+
+      if (room.match.phase === 'battle') {
+        armTurnTimer(room);
+      }
+      const timer = getTurnTimerFields(room);
+      room.sockets.forEach((sock, idx) => {
+        if (!sock) return;
+        sendJson(sock, { type: 'ghost_cursor', coord: null });
+        sendJson(sock, {
+          type: 'action_resolved',
+          code: room.code,
+          result,
+          autoFired: true,
+          state: toClientView(room.match, idx),
+          ...timer,
+        });
+      });
+    }, turnTimeMs);
+    if (typeof room.turnTimer.unref === 'function') {
+      room.turnTimer.unref();
+    }
+  };
 
   const clearDisconnectTimer = (room, idx) => {
     const timer = room.disconnectTimers[idx];
@@ -54,12 +148,14 @@ export function createLanHub(options = {}) {
     const hasSocket = Boolean(room.sockets[0] || room.sockets[1]);
     const hasPendingReconnect = Boolean(room.disconnectTimers[0] || room.disconnectTimers[1]);
     if (!hasSocket && !hasPendingReconnect) {
+      clearTurnTimer(room);
       rooms.delete(room.code);
     }
   };
 
   const broadcastState = (room) => {
     const connectedCount = room.sockets.filter(Boolean).length;
+    const timer = getTurnTimerFields(room);
     room.sockets.forEach((sock, idx) => {
       if (!sock) return;
       sendJson(sock, {
@@ -67,12 +163,14 @@ export function createLanHub(options = {}) {
         code: room.code,
         connectedCount,
         state: toClientView(room.match, idx),
+        ...timer,
       });
     });
   };
 
   const removePlayerSlot = (room, idx, notifyPeer) => {
     clearDisconnectTimer(room, idx);
+    clearTurnTimer(room);
     room.sockets[idx] = null;
     room.tokens[idx] = null;
     room.rematch[idx] = false;
@@ -85,6 +183,7 @@ export function createLanHub(options = {}) {
   };
 
   const leaveRoomImmediate = (ws) => {
+    removeFromQueues(ws);
     const meta = metaBySocket.get(ws);
     if (!meta) return;
     metaBySocket.delete(ws);
@@ -96,6 +195,7 @@ export function createLanHub(options = {}) {
   };
 
   const handleSocketDrop = (ws) => {
+    removeFromQueues(ws);
     const meta = metaBySocket.get(ws);
     if (!meta) return;
     metaBySocket.delete(ws);
@@ -104,6 +204,7 @@ export function createLanHub(options = {}) {
     if (room.sockets[meta.playerIndex] !== ws) return;
 
     const idx = meta.playerIndex;
+    clearTurnTimer(room);
     room.sockets[idx] = null;
     room.rematch[idx] = false;
 
@@ -157,6 +258,10 @@ export function createLanHub(options = {}) {
       tokens: [token, null],
       disconnectTimers: [null, null],
       rematch: [false, false],
+      consecutiveTimeouts: [0, 0],
+      lastEmoteAt: [0, 0],
+      turnTimer: null,
+      turnDeadlineAt: null,
       match: createMatchState({ mode: 'lan', overdriveEnabled: Boolean(overdriveEnabled), quickBattle: false }),
     };
     rooms.set(code, room);
@@ -169,6 +274,52 @@ export function createLanHub(options = {}) {
       overdriveEnabled: Boolean(overdriveEnabled),
       connectedCount: 1,
     });
+  };
+
+  const handleQuickmatch = (ws, overdriveEnabled) => {
+    leaveRoomImmediate(ws);
+    const key = overdriveEnabled ? 'overdrive' : 'classic';
+    const queue = matchQueues[key];
+    while (queue.length > 0 && queue[0].readyState !== queue[0].OPEN) {
+      queue.shift();
+    }
+    if (queue.length > 0) {
+      const peer = queue.shift();
+      const code = generateRoomCode(rooms);
+      const tok0 = generateSessionToken();
+      const tok1 = generateSessionToken();
+      const room = {
+        code,
+        sockets: [null, null],
+        tokens: [tok0, tok1],
+        disconnectTimers: [null, null],
+        rematch: [false, false],
+        consecutiveTimeouts: [0, 0],
+        lastEmoteAt: [0, 0],
+        turnTimer: null,
+        turnDeadlineAt: null,
+        match: createMatchState({ mode: 'lan', overdriveEnabled: Boolean(overdriveEnabled), quickBattle: false }),
+      };
+      rooms.set(code, room);
+      for (const slot of [0, 1]) {
+        room.disconnectTimers[slot] = setTimeout(() => {
+          room.disconnectTimers[slot] = null;
+          if (room.sockets[slot] === null) {
+            removePlayerSlot(room, slot, true);
+          }
+        }, reconnectGraceMs);
+        if (typeof room.disconnectTimers[slot].unref === 'function') {
+          room.disconnectTimers[slot].unref();
+        }
+      }
+      sendJson(peer, { type: 'match_found', code, token: tok0, playerIndex: 0, overdriveEnabled: Boolean(overdriveEnabled) });
+      sendJson(ws, { type: 'match_found', code, token: tok1, playerIndex: 1, overdriveEnabled: Boolean(overdriveEnabled) });
+      peer.close(1000, 'matched');
+      ws.close(1000, 'matched');
+      return;
+    }
+    queue.push(ws);
+    sendJson(ws, { type: 'queue_waiting', overdriveEnabled: Boolean(overdriveEnabled) });
   };
 
   const handleJoin = (ws, rawCode) => {
@@ -200,7 +351,11 @@ export function createLanHub(options = {}) {
     room.sockets[openSlot] = ws;
     room.tokens[openSlot] = token;
     room.rematch = [false, false];
+    room.consecutiveTimeouts[openSlot] = 0;
     metaBySocket.set(ws, { code, playerIndex: openSlot });
+    if (room.match.phase === 'battle' && room.sockets[0] && room.sockets[1] && !room.turnTimer) {
+      armTurnTimer(room);
+    }
     sendJson(ws, {
       type: 'room_joined',
       code,
@@ -236,6 +391,9 @@ export function createLanHub(options = {}) {
     }
     room.sockets[slot] = ws;
     metaBySocket.set(ws, { code, playerIndex: slot });
+    if (room.match.phase === 'battle' && room.sockets[0] && room.sockets[1] && !room.turnTimer) {
+      armTurnTimer(room);
+    }
     const connectedCount = room.sockets.filter(Boolean).length;
     sendJson(ws, {
       type: 'room_resumed',
@@ -254,6 +412,7 @@ export function createLanHub(options = {}) {
       code: room.code,
       connectedCount,
       state: toClientView(room.match, slot),
+      ...getTurnTimerFields(room),
     });
   };
 
@@ -269,6 +428,8 @@ export function createLanHub(options = {}) {
       const action = params.get('action');
       if (action === 'create') {
         handleCreate(ws, params.get('overdrive') === '1');
+      } else if (action === 'quickmatch') {
+        handleQuickmatch(ws, params.get('overdrive') === '1');
       } else if (action === 'join') {
         handleJoin(ws, params.get('code') ?? '');
       } else if (action === 'resume') {
@@ -295,6 +456,17 @@ export function createLanHub(options = {}) {
 
       if (msg.type === 'create') {
         handleCreate(ws, Boolean(msg.overdriveEnabled));
+        return;
+      }
+
+      if (msg.type === 'quickmatch') {
+        handleQuickmatch(ws, Boolean(msg.overdriveEnabled));
+        return;
+      }
+
+      if (msg.type === 'cancel_queue') {
+        removeFromQueues(ws);
+        ws.close(1000, 'cancelled');
         return;
       }
 
@@ -328,6 +500,10 @@ export function createLanHub(options = {}) {
           sendJson(ws, { type: 'error', reason: res.reason });
           return;
         }
+        if (res.started) {
+          room.consecutiveTimeouts = [0, 0];
+          armTurnTimer(room);
+        }
         broadcastState(room);
         return;
       }
@@ -342,7 +518,14 @@ export function createLanHub(options = {}) {
           sendJson(ws, { type: 'error', reason: result.reason });
           return;
         }
+        room.consecutiveTimeouts[meta.playerIndex] = 0;
+        if (room.match.phase === 'battle') {
+          armTurnTimer(room);
+        } else {
+          clearTurnTimer(room);
+        }
         sendJson(peer, { type: 'ghost_cursor', coord: null });
+        const timer = getTurnTimerFields(room);
         room.sockets.forEach((sock, idx) => {
           if (!sock) return;
           sendJson(sock, {
@@ -350,6 +533,24 @@ export function createLanHub(options = {}) {
             code: room.code,
             result,
             state: toClientView(room.match, idx),
+            ...timer,
+          });
+        });
+        return;
+      }
+
+      if (msg.type === 'emote') {
+        if (typeof msg.emoteId !== 'string' || !QUICK_EMOTES.includes(msg.emoteId)) return;
+        const now = Date.now();
+        if (now - room.lastEmoteAt[meta.playerIndex] < emoteCooldownMs) return;
+        room.lastEmoteAt[meta.playerIndex] = now;
+        room.sockets.forEach((sock) => {
+          if (!sock) return;
+          sendJson(sock, {
+            type: 'emote',
+            code: room.code,
+            emoteId: msg.emoteId,
+            fromPlayer: meta.playerIndex,
           });
         });
         return;
@@ -380,6 +581,8 @@ export function createLanHub(options = {}) {
         room.rematch[meta.playerIndex] = true;
         if (room.rematch[0] && room.rematch[1]) {
           room.rematch = [false, false];
+          room.consecutiveTimeouts = [0, 0];
+          clearTurnTimer(room);
           room.match = createMatchState({
             mode: 'lan',
             overdriveEnabled: room.match.config.overdriveEnabled,
@@ -446,6 +649,7 @@ export function createLanHub(options = {}) {
       for (const room of rooms.values()) {
         clearDisconnectTimer(room, 0);
         clearDisconnectTimer(room, 1);
+        clearTurnTimer(room);
       }
       for (const client of wss.clients) {
         client.terminate();

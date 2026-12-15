@@ -189,6 +189,10 @@ export class PlacementTray {
     return this.group.visible && this.shown > 0.82;
   }
 
+  getShown(): number {
+    return this.shown;
+  }
+
   setSelectedType(type: ResonatorType | null, slotId: string | null = null): void {
     this.selectedType = type;
     this.selectedSlotId = slotId;

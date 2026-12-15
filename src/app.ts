@@ -66,7 +66,6 @@ export class PrismStrikeApp {
   private awaitingLanAction = false;
   private shieldTargetLabel: string | null = null;
   private shieldKey = 0;
-  private shieldTimer: number | null = null;
   private readonly botTimers = new Set<number>();
   private copyResetTimer: number | null = null;
   private ghostActive = false;
@@ -310,7 +309,7 @@ export class PrismStrikeApp {
       return;
     }
 
-    if (e.code === 'KeyV' && (this.screen === 'placement' || this.screen === 'battle')) {
+    if (e.code === 'KeyV' && (this.screen === 'placement' || (this.screen === 'battle' && this.shieldTargetLabel === null))) {
       this.arena.toggleCameraViewMode();
       this.sound.playUiClick();
       this.renderHud();
@@ -353,7 +352,7 @@ export class PrismStrikeApp {
       }
     }
 
-    if (this.screen === 'placement' || this.screen === 'battle') {
+    if (this.screen === 'placement' || (this.screen === 'battle' && this.shieldTargetLabel === null)) {
       if (e.key === '+' || e.key === '=') {
         this.zoomLevel = this.arena.zoomIn();
         this.hud.patchZoom(this.zoomLevel);
@@ -385,10 +384,6 @@ export class PrismStrikeApp {
       window.clearTimeout(id);
     }
     this.botTimers.clear();
-    if (this.shieldTimer !== null) {
-      window.clearTimeout(this.shieldTimer);
-      this.shieldTimer = null;
-    }
     if (this.copyResetTimer !== null) {
       window.clearTimeout(this.copyResetTimer);
       this.copyResetTimer = null;
@@ -806,9 +801,9 @@ export class PrismStrikeApp {
 
     if (this.mode === 'hotseat' && !this.quickBattle) {
       this.localViewer = 0;
-      const view = this.computeLocalView(0);
+      const view = this.computeLocalView(0, true);
       this.displayedView = view;
-      this.enterBattleView(view, true);
+      this.enterBattleView(view, true, true);
       this.triggerPrivacyShield(0);
       return;
     }
@@ -947,14 +942,14 @@ export class PrismStrikeApp {
     });
   }
 
-  private enterBattleView(view: ClientMatchView, immediate = false): void {
+  private enterBattleView(view: ClientMatchView, immediate = false, forceHideOwn = false): void {
     const wasInBattle = this.screen === 'battle';
     this.screen = 'battle';
     this.displayedView = view;
     this.activeTool = 'fire';
     this.leaveConfirmOpen = false;
     this.arena.setFocusMode(this.mode === 'hotseat' && this.quickBattle ? 'quick-battle' : 'battle');
-    this.syncSceneFromView(view, immediate);
+    this.syncSceneFromView(view, immediate, forceHideOwn);
     this.sound.setMusicLevel(1.0);
     this.sound.setPulseState(true, view.tension);
     if (!wasInBattle) {
@@ -988,20 +983,16 @@ export class PrismStrikeApp {
     const t = DICTIONARIES[this.locale];
     this.shieldKey += 1;
     this.shieldTargetLabel = nextViewer === 0 ? t.player1 : t.player2;
+    this.settingsOpen = false;
+    this.fleetPopoverSide = null;
     this.arena.clearHovers();
     if (this.displayedView) {
       this.syncSceneFromView(this.displayedView, true, true);
     }
     this.renderHud();
-    if (this.shieldTimer !== null) window.clearTimeout(this.shieldTimer);
-    this.shieldTimer = window.setTimeout(() => this.finishPrivacyShield(), 1000);
   }
 
   private finishPrivacyShield(): void {
-    if (this.shieldTimer !== null) {
-      window.clearTimeout(this.shieldTimer);
-      this.shieldTimer = null;
-    }
     if (this.shieldTargetLabel === null) return;
     this.shieldTargetLabel = null;
     if (this.localMatch && this.localMatch.phase === 'battle') {
@@ -1163,7 +1154,7 @@ export class PrismStrikeApp {
       turnText = myTurn ? t.yourTurn : this.mode === 'ai' ? t.botThinking : t.enemyTurn;
     }
 
-    if (this.screen === 'handoff') {
+    if (this.screen === 'handoff' || this.shieldTargetLabel !== null) {
       this.arena.setRenderPaused(true, 620);
     } else if (this.peerLeftOpenRoom || this.peerDisconnected) {
       this.arena.setRenderPaused(true, 0);

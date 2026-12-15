@@ -154,4 +154,25 @@ describe('HudView incremental zoom patch and innerHTML deduplication', () => {
 
     hud.dispose();
   });
+
+  it('renders manual-confirm hotseat privacy curtain without an auto-dismiss progress bar', () => {
+    const fake = createFakeRoot();
+    const hud = new HudView(fake.root, noopActions);
+    const snap: HudSnapshot = {
+      ...makeBattleSnapshot(1.0),
+      screen: 'battle',
+      mode: 'hotseat',
+      locale: 'uk',
+      shieldTargetLabel: 'Гравець 2',
+      shieldKey: 2,
+    };
+
+    hud.render(snap);
+    expect(fake.root.innerHTML).toContain('Хід переходить: Гравець 2');
+    expect(fake.root.innerHTML).toContain('data-action="reveal-shield"');
+    expect(fake.root.innerHTML).toContain('btn btn--primary');
+    expect(fake.root.innerHTML).not.toContain('shield-progress');
+
+    hud.dispose();
+  });
 });

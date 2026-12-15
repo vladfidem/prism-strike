@@ -12,6 +12,10 @@ export interface ArenaEnvironment {
     selfBoardPos: THREE.Vector3,
     enemyBoardPos: THREE.Vector3,
     reducedMotion: boolean,
+    selfShown?: number,
+    enemyShown?: number,
+    trayPos?: THREE.Vector3,
+    trayShown?: number,
   ) => void;
   applyQuality: (renderer: THREE.WebGLRenderer, profile: ResolvedQualityProfile) => void;
   rebuildEnvMap: (renderer: THREE.WebGLRenderer) => void;
@@ -77,9 +81,15 @@ const HORIZON_VERT = /* glsl */ `
 
 const HORIZON_FRAG = /* glsl */ `
   uniform float uTime;
-  uniform vec2 uSelfCenter;
-  uniform vec2 uEnemyCenter;
+  uniform vec3 uSelfBoard;
+  uniform vec3 uEnemyBoard;
+  uniform vec3 uTrayBoard;
   varying vec3 vWorldPos;
+
+  float sdRoundedBox(vec2 p, vec2 halfSize, float radius) {
+    vec2 q = abs(p) - halfSize + vec2(radius);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  }
 
   float gridLine(vec2 p, float scale, float coreWidth, float glowWidth) {
     vec2 coord = p / scale;
@@ -88,36 +98,57 @@ const HORIZON_FRAG = /* glsl */ `
     // Fade each axis smoothly before hitting Nyquist (fw >= 0.5) to eliminate horizon moire
     vec2 moireFade = 1.0 - smoothstep(vec2(0.28), vec2(0.72), fw);
     vec2 core = (1.0 - smoothstep(vec2(0.0), vec2(coreWidth), grid)) * moireFade;
-    vec2 halo = (1.0 - smoothstep(vec2(0.0), vec2(glowWidth), grid)) * (0.35 * moireFade);
-    return clamp(max(core.x + halo.x, core.y + halo.y), 0.0, 1.25);
+    vec2 halo = (1.0 - smoothstep(vec2(0.0), vec2(glowWidth), grid)) * (0.22 * moireFade);
+    return clamp(max(core.x + halo.x, core.y + halo.y), 0.0, 1.0);
+  }
+
+  float gridNodes(vec2 p, float scale) {
+    vec2 coord = p / scale;
+    vec2 fw = max(fwidth(coord), vec2(0.0005));
+    vec2 d = abs(fract(coord - 0.5) - 0.5) / fw;
+    vec2 moireFade = 1.0 - smoothstep(vec2(0.24), vec2(0.65), fw);
+    float node = 1.0 - smoothstep(0.0, 2.2, length(d));
+    return node * moireFade.x * moireFade.y;
   }
 
   void main() {
     vec2 xz = vWorldPos.xz;
     float dist = length(xz);
-    float radialFade = smoothstep(58.0, 8.0, dist);
+    float radialFade = smoothstep(56.0, 9.0, dist);
     if (radialFade <= 0.002) discard;
 
-    float minor = gridLine(xz, 1.85, 1.15, 3.2) * 0.28;
-    float major = gridLine(xz, 5.55, 1.45, 4.4) * 0.62;
-    float lines = clamp(minor + major, 0.0, 1.2);
+    // Soft sanctuary fade around visible boards & placement tray so background lines never compete with gameplay tiles
+    float sdSelf = sdRoundedBox(xz - uSelfBoard.xy, vec2(6.6, 6.6), 0.9);
+    float sdEnemy = sdRoundedBox(xz - uEnemyBoard.xy, vec2(6.6, 6.6), 0.9);
+    float sdTray = sdRoundedBox(xz - uTrayBoard.xy, vec2(5.4, 4.2), 0.8);
 
-    // Subtle spatial cyan-to-magenta gradient plus board glow pools
-    float dSelf = length(xz - uSelfCenter);
-    float dEnemy = length(xz - uEnemyCenter);
-    float selfGlow = exp(-dSelf * 0.14);
-    float enemyGlow = exp(-dEnemy * 0.14);
+    float selfClear = mix(1.0, smoothstep(0.8, 7.6, sdSelf), clamp(uSelfBoard.z, 0.0, 1.0));
+    float enemyClear = mix(1.0, smoothstep(0.8, 7.6, sdEnemy), clamp(uEnemyBoard.z, 0.0, 1.0));
+    float trayClear = mix(1.0, smoothstep(0.6, 6.2, sdTray), clamp(uTrayBoard.z, 0.0, 1.0));
+    float boardClear = selfClear * enemyClear * trayClear;
+
+    // Wide architectural spacing distinct from the 1.06-unit game grid, with subtle intersection glints
+    float minor = gridLine(xz, 2.4, 0.95, 2.4) * 0.13;
+    float major = gridLine(xz, 7.2, 1.25, 3.4) * 0.34;
+    float nodes = gridNodes(xz, 7.2) * 0.28;
+    float lines = clamp(minor + major + nodes, 0.0, 0.85) * boardClear;
+
+    // Delicate ambient nebula underglow beneath visible floating boards (no sharp grid boost)
+    float dSelf = length(xz - uSelfBoard.xy);
+    float dEnemy = length(xz - uEnemyBoard.xy);
+    float dTray = length(xz - uTrayBoard.xy);
+    float selfGlow = exp(-dSelf * 0.15) * clamp(uSelfBoard.z, 0.0, 1.0);
+    float enemyGlow = exp(-dEnemy * 0.15) * clamp(uEnemyBoard.z, 0.0, 1.0);
+    float trayGlow = exp(-dTray * 0.18) * clamp(uTrayBoard.z, 0.0, 1.0);
 
     vec3 cyanTint = vec3(0.07, 0.94, 1.0);
     vec3 magentaTint = vec3(1.0, 0.18, 0.86);
     vec3 baseGrad = mix(cyanTint, magentaTint, smoothstep(-18.0, 18.0, xz.x));
 
-    float pulse = 0.72 + 0.28 * sin(dist * 0.32 - uTime * 1.35);
-    vec3 gridCol = baseGrad * (0.48 * pulse)
-      + cyanTint * (selfGlow * 0.58)
-      + magentaTint * (enemyGlow * 0.58);
+    float pulse = 0.78 + 0.22 * sin(dist * 0.26 - uTime * 1.1);
+    vec3 gridCol = baseGrad * (0.34 * pulse);
 
-    vec3 floorGlow = cyanTint * (selfGlow * 0.05) + magentaTint * (enemyGlow * 0.05);
+    vec3 floorGlow = cyanTint * ((selfGlow + trayGlow * 0.55) * 0.042) + magentaTint * (enemyGlow * 0.042);
     vec3 finalCol = (gridCol * lines + floorGlow) * radialFade;
 
     gl_FragColor = vec4(finalCol, 1.0);
@@ -176,8 +207,9 @@ export function createArenaEnvironment(
     blending: THREE.AdditiveBlending,
     uniforms: {
       uTime: { value: 0 },
-      uSelfCenter: { value: new THREE.Vector2(-7.25, 0) },
-      uEnemyCenter: { value: new THREE.Vector2(7.25, 0) },
+      uSelfBoard: { value: new THREE.Vector3(-7.25, 0, 1) },
+      uEnemyBoard: { value: new THREE.Vector3(7.25, 0, 1) },
+      uTrayBoard: { value: new THREE.Vector3(6.85, 0, 0) },
     },
   });
   const horizonGrid = new THREE.Mesh(gridGeo, gridMat);
@@ -208,10 +240,15 @@ export function createArenaEnvironment(
     },
     horizonGrid,
     bokehPoints,
-    update(time, dt, selfBoardPos, enemyBoardPos, reducedMotion) {
+    update(time, dt, selfBoardPos, enemyBoardPos, reducedMotion, selfShown = 1, enemyShown = 1, trayPos, trayShown = 0) {
       gridMat.uniforms.uTime!.value = reducedMotion ? 0 : time;
-      (gridMat.uniforms.uSelfCenter!.value as THREE.Vector2).set(selfBoardPos.x, selfBoardPos.z);
-      (gridMat.uniforms.uEnemyCenter!.value as THREE.Vector2).set(enemyBoardPos.x, enemyBoardPos.z);
+      (gridMat.uniforms.uSelfBoard!.value as THREE.Vector3).set(selfBoardPos.x, selfBoardPos.z, selfShown);
+      (gridMat.uniforms.uEnemyBoard!.value as THREE.Vector3).set(enemyBoardPos.x, enemyBoardPos.z, enemyShown);
+      if (trayPos) {
+        (gridMat.uniforms.uTrayBoard!.value as THREE.Vector3).set(trayPos.x, trayPos.z, trayShown);
+      } else {
+        (gridMat.uniforms.uTrayBoard!.value as THREE.Vector3).z = 0;
+      }
       if (!reducedMotion) {
         const posAttr = dust.geo.attributes.position as THREE.BufferAttribute;
         const arr = posAttr.array as Float32Array;

@@ -58,8 +58,16 @@ export type LanServerEvent =
       code: string;
       connectedCount: number;
       state: ClientMatchView;
+      opponentName?: string | null;
       turnRemainingMs?: number | null;
       turnDurationMs?: number;
+    }
+  | {
+      type: 'elo_updated';
+      playerId: string;
+      before: number;
+      after: number;
+      delta: number;
     }
   | {
       type: 'action_resolved';
@@ -120,12 +128,21 @@ export class LanClient {
   private lastHoverKey = '';
   private closedManually = false;
   private session: { code: string; sessionToken: string } | null = null;
+  private playerId: string | null = null;
   private queuedOverdrive: boolean | null = null;
   private reconnectTimer: number | null = null;
   private heartbeatTimer: number | null = null;
   private reconnectAttempt = 0;
 
   constructor(private readonly onEvent: (event: LanServerEvent) => void) {}
+
+  setPlayerId(playerId: string): void {
+    this.playerId = playerId;
+  }
+
+  private withPlayerId(query: Record<string, string>): Record<string, string> {
+    return this.playerId ? { ...query, pid: this.playerId } : query;
+  }
 
   private clearTimers(): void {
     if (this.reconnectTimer !== null) {
@@ -177,7 +194,9 @@ export class LanClient {
             this.session = { code: parsed.code, sessionToken: parsed.token };
             this.reconnectAttempt = 0;
             this.onEvent(parsed);
-            void this.openSocket({ action: 'resume', code: parsed.code, token: parsed.token }).catch(() => {
+            void this.openSocket(
+              this.withPlayerId({ action: 'resume', code: parsed.code, token: parsed.token }),
+            ).catch(() => {
               this.scheduleReconnect();
             });
             return;
@@ -262,7 +281,7 @@ export class LanClient {
       this.reconnectTimer = null;
       if (this.closedManually || !this.session) return;
       const { code, sessionToken } = this.session;
-      void this.openSocket({ action: 'resume', code, token: sessionToken }).catch(() => {
+      void this.openSocket(this.withPlayerId({ action: 'resume', code, token: sessionToken })).catch(() => {
         this.scheduleReconnect();
       });
     }, delay);
@@ -282,7 +301,7 @@ export class LanClient {
 
   async createRoom(overdriveEnabled: boolean): Promise<void> {
     this.queuedOverdrive = null;
-    await this.connectFresh({ action: 'create', overdrive: overdriveEnabled ? '1' : '0' });
+    await this.connectFresh(this.withPlayerId({ action: 'create', overdrive: overdriveEnabled ? '1' : '0' }));
   }
 
   async quickMatch(overdriveEnabled: boolean): Promise<void> {
@@ -292,7 +311,7 @@ export class LanClient {
 
   async joinRoom(code: string): Promise<void> {
     this.queuedOverdrive = null;
-    await this.connectFresh({ action: 'join', code: code.trim().toUpperCase().slice(0, 4) });
+    await this.connectFresh(this.withPlayerId({ action: 'join', code: code.trim().toUpperCase().slice(0, 4) }));
   }
 
   sendEmote(emoteId: QuickEmoteId): void {

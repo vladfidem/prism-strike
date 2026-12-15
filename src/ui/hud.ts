@@ -9,6 +9,7 @@ import type {
 } from '../game/engine.mjs';
 import type { ArenaThemeId, PlayerProfile } from '../game/progression';
 import { DICTIONARIES, type Locale } from '../i18n';
+import type { LeaderboardData } from '../net/cloud-client';
 import type { LanInviteInfo } from '../net/lan-client';
 import type { BoardSide, TargetTool } from '../scene/board-view';
 import { MAX_ZOOM, MIN_ZOOM, type CameraViewMode } from '../scene/camera-rig';
@@ -41,6 +42,8 @@ export type ScreenKind =
   | 'handoff'
   | 'battle'
   | 'finished';
+
+export type ProfileModalTab = 'profile' | 'daily' | 'elo';
 
 export interface HudSnapshot {
   screen: ScreenKind;
@@ -92,6 +95,18 @@ export interface HudSnapshot {
   activeEmote: { side: 'self' | 'enemy'; text: string; key: number } | null;
   profile: PlayerProfile;
   profileOpen: boolean;
+  profileTab: ProfileModalTab;
+  nicknameDraft: string;
+  nicknameBusy: boolean;
+  nicknameStatus: { kind: 'ok' | 'err'; text: string } | null;
+  syncCodeRevealed: boolean;
+  syncCodeCopied: boolean;
+  syncCodeDraft: string;
+  syncBusy: boolean;
+  syncStatus: { kind: 'ok' | 'err'; text: string } | null;
+  leaderboardLoading: boolean;
+  leaderboardData: LeaderboardData | null;
+  eloDelta: { delta: number; after: number } | null;
   dailyDateKey: string;
   isDailyMatch: boolean;
   copiedResultCard: boolean;
@@ -122,6 +137,13 @@ export interface HudActions {
   onStartHotseat: () => void;
   onOpenLan: () => void;
   onToggleProfile: () => void;
+  onSetProfileTab: (tab: ProfileModalTab) => void;
+  onNicknameInput: (value: string) => void;
+  onSaveNickname: (nickname: string) => void;
+  onToggleRevealSyncCode: () => void;
+  onCopySyncCode: () => void;
+  onSyncCodeInput: (value: string) => void;
+  onLinkSyncCode: (code: string) => void;
   onSelectTheme: (themeId: ArenaThemeId) => void;
   onShareResultCard: () => void;
   onToggleOverdrive: (enabled: boolean) => void;
@@ -221,13 +243,15 @@ export class HudView {
   render(snap: HudSnapshot): void {
     const t = DICTIONARIES[snap.locale];
 
-    // Preserve active room-code input caret when minor flags update on lan-setup
+    // Preserve active input caret when minor flags update
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-    const keepJoinFocus =
+    const focusedInputId =
       typeof HTMLInputElement !== 'undefined' &&
       activeEl instanceof HTMLInputElement &&
-      activeEl.id === 'lan-code-input';
-    const selStart = keepJoinFocus ? activeEl.selectionStart : null;
+      (activeEl.id === 'lan-code-input' || activeEl.id === 'nickname-input' || activeEl.id === 'sync-code-input')
+        ? activeEl.id
+        : null;
+    const selStart = focusedInputId && activeEl instanceof HTMLInputElement ? activeEl.selectionStart : null;
 
     let nextHtml: string;
     if (
@@ -281,8 +305,8 @@ export class HudView {
     this.patchedQueueSeconds = snap.matchmakingElapsedSec;
     this.root.innerHTML = nextHtml;
 
-    if (keepJoinFocus) {
-      const input = this.root.querySelector<HTMLInputElement>('#lan-code-input');
+    if (focusedInputId) {
+      const input = this.root.querySelector<HTMLInputElement>(`#${focusedInputId}`);
       if (input) {
         input.focus();
         if (selStart !== null) input.setSelectionRange(selStart, selStart);
@@ -309,9 +333,15 @@ export class HudView {
       return;
     }
     const btn = target.closest<HTMLElement>(
-      '[data-action], [data-blueprint], [data-tool], [data-emote], [data-theme-id], [data-set-locale], [data-set-quality], [data-set-camera-view], [data-set-bot-difficulty]',
+      '[data-action], [data-blueprint], [data-tool], [data-emote], [data-theme-id], [data-profile-tab], [data-set-locale], [data-set-quality], [data-set-camera-view], [data-set-bot-difficulty]',
     );
     if (!btn) return;
+
+    const profileTab = btn.dataset.profileTab as ProfileModalTab | undefined;
+    if (profileTab === 'profile' || profileTab === 'daily' || profileTab === 'elo') {
+      this.actions.onSetProfileTab(profileTab);
+      return;
+    }
 
     const themeId = btn.dataset.themeId as ArenaThemeId | undefined;
     if (themeId === 'cyber' || themeId === 'solar' || themeId === 'amethyst' || themeId === 'emerald') {
@@ -409,6 +439,12 @@ export class HudView {
           break;
         case 'toggle-profile':
           this.actions.onToggleProfile();
+          break;
+        case 'reveal-sync-code':
+          this.actions.onToggleRevealSyncCode();
+          break;
+        case 'copy-sync-code':
+          this.actions.onCopySyncCode();
           break;
         case 'share-result':
           this.actions.onShareResultCard();
@@ -511,22 +547,52 @@ export class HudView {
 
   private onInput = (e: Event): void => {
     const target = e.target;
-    if (target instanceof HTMLInputElement && target.id === 'lan-code-input') {
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.id === 'lan-code-input') {
       const cleaned = target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
       if (target.value !== cleaned) target.value = cleaned;
       const submitBtn = target.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
       if (submitBtn) submitBtn.disabled = cleaned.length < 4;
       this.actions.onJoinCodeInput(cleaned);
+    } else if (target.id === 'nickname-input') {
+      const submitBtn = target.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = target.value.trim().length < 3;
+      this.actions.onNicknameInput(target.value);
+    } else if (target.id === 'sync-code-input') {
+      const cleaned = target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 14);
+      if (target.value !== cleaned) target.value = cleaned;
+      const submitBtn = target.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = cleaned.replace(/-/g, '').length < 8;
+      this.actions.onSyncCodeInput(cleaned);
     }
   };
 
   private onSubmit = (e: SubmitEvent): void => {
     const form = e.target;
-    if (!(form instanceof HTMLFormElement) || form.dataset.form !== 'lan-join') return;
-    e.preventDefault();
-    const input = form.querySelector<HTMLInputElement>('#lan-code-input');
-    if (input && input.value.trim().length === 4) {
-      this.actions.onLanJoin(input.value.trim());
+    if (!(form instanceof HTMLFormElement)) return;
+    const kind = form.dataset.form;
+    if (kind === 'lan-join') {
+      e.preventDefault();
+      const input = form.querySelector<HTMLInputElement>('#lan-code-input');
+      if (input && input.value.trim().length === 4) {
+        this.actions.onLanJoin(input.value.trim());
+      }
+      return;
+    }
+    if (kind === 'save-nickname') {
+      e.preventDefault();
+      const input = form.querySelector<HTMLInputElement>('#nickname-input');
+      if (input) {
+        this.actions.onSaveNickname(input.value);
+      }
+      return;
+    }
+    if (kind === 'link-sync-code') {
+      e.preventDefault();
+      const input = form.querySelector<HTMLInputElement>('#sync-code-input');
+      if (input && input.value.trim().length >= 8) {
+        this.actions.onLinkSyncCode(input.value.trim());
+      }
     }
   };
 

@@ -126,6 +126,28 @@ function renderSettingsPopover(snap: HudSnapshot, t: Dictionary): string {
     { id: 'high', label: t.qualityHigh },
     { id: 'medium', label: t.qualityMedium },
   ];
+  const themesHtml = ARENA_THEMES.map((theme) => {
+    const unlocked = isThemeUnlocked(snap.profile, theme.id);
+    const active = snap.profile.selectedTheme === theme.id;
+    return `
+      <button
+        type="button"
+        class="theme-card theme-card--compact ${active ? 'is-active' : ''} ${unlocked ? '' : 'is-locked'}"
+        data-theme-id="${theme.id}"
+        title="${escapeHtml(t.themeUnlockHints[theme.id])}"
+        ${unlocked ? '' : 'disabled'}
+      >
+        <span class="theme-swatches" aria-hidden="true">
+          <i style="background:${theme.swatchA}"></i>
+          <i style="background:${theme.swatchB}"></i>
+        </span>
+        <span class="theme-card__meta">
+          <strong>${escapeHtml(t.themeNames[theme.id])}</strong>
+          <small>${escapeHtml(t.themeUnlockHints[theme.id])}</small>
+        </span>
+      </button>
+    `;
+  }).join('');
   return `
     <div class="settings-popover hud-interactive" role="dialog" aria-label="${escapeHtml(t.settingsLabel)}">
       <div class="settings-row">
@@ -159,6 +181,10 @@ function renderSettingsPopover(snap: HudSnapshot, t: Dictionary): string {
           ${soundIconSvg(snap.muted)}
           <span>${escapeHtml(snap.muted ? t.soundOff : t.soundOn)}</span>
         </button>
+      </div>
+      <div class="settings-themes">
+        <span class="settings-row__label">${escapeHtml(t.themesSectionTitle)}</span>
+        <div class="settings-themes__grid">${themesHtml}</div>
       </div>
     </div>
   `;
@@ -312,44 +338,193 @@ export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
   if (!snap.profileOpen) return '';
   const rank = getRankTier(snap.profile);
   const accuracy = getProfileAccuracy(snap.profile);
-  const themesHtml = ARENA_THEMES.map((theme) => {
-    const unlocked = isThemeUnlocked(snap.profile, theme.id);
-    const active = snap.profile.selectedTheme === theme.id;
-    return `
-      <button
-        type="button"
-        class="theme-card ${active ? 'is-active' : ''} ${unlocked ? '' : 'is-locked'}"
-        data-theme-id="${theme.id}"
-        ${unlocked ? '' : 'disabled'}
-      >
-        <span class="theme-swatches" aria-hidden="true">
-          <i style="background:${theme.swatchA}"></i>
-          <i style="background:${theme.swatchB}"></i>
-        </span>
-        <span class="theme-card__meta">
-          <strong>${escapeHtml(t.themeNames[theme.id])}</strong>
-          <small>${escapeHtml(t.themeUnlockHints[theme.id])}</small>
-        </span>
+  const dailyNum = getDailyChallengeNumber(snap.dailyDateKey);
+
+  const tabsHtml = `
+    <div class="profile-tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="${snap.profileTab === 'profile' ? 'true' : 'false'}" class="profile-tab ${snap.profileTab === 'profile' ? 'is-active' : ''}" data-profile-tab="profile">
+        ${escapeHtml(t.profileTabProfile)}
       </button>
+      <button type="button" role="tab" aria-selected="${snap.profileTab === 'daily' ? 'true' : 'false'}" class="profile-tab ${snap.profileTab === 'daily' ? 'is-active' : ''}" data-profile-tab="daily">
+        ${escapeHtml(t.profileTabDaily)}
+      </button>
+      <button type="button" role="tab" aria-selected="${snap.profileTab === 'elo' ? 'true' : 'false'}" class="profile-tab ${snap.profileTab === 'elo' ? 'is-active' : ''}" data-profile-tab="elo">
+        ${escapeHtml(t.profileTabElo)}
+      </button>
+    </div>
+  `;
+
+  let bodyHtml = '';
+  if (snap.profileTab === 'profile') {
+    const syncCodeText = snap.profile.syncCode
+      ? snap.syncCodeRevealed
+        ? snap.profile.syncCode
+        : 'PRSM-••••-••••'
+      : '—';
+
+    bodyHtml = `
+      <form class="cloud-field-form" data-form="save-nickname">
+        <label class="cloud-field-label" for="nickname-input">${escapeHtml(t.nicknameLabel)}</label>
+        <div class="cloud-field-row">
+          <input
+            id="nickname-input"
+            class="cloud-input"
+            type="text"
+            maxlength="16"
+            autocomplete="off"
+            spellcheck="false"
+            value="${escapeHtml(snap.nicknameDraft)}"
+            placeholder="${escapeHtml(t.nicknamePlaceholder)}"
+          />
+          <button type="submit" class="btn btn--primary btn--sm" ${snap.nicknameBusy || snap.nicknameDraft.trim().length < 3 ? 'disabled' : ''}>
+            ${escapeHtml(t.nicknameSave)}
+          </button>
+        </div>
+        ${
+          snap.nicknameStatus
+            ? `<div class="cloud-status cloud-status--${snap.nicknameStatus.kind}" role="status">${escapeHtml(snap.nicknameStatus.text)}</div>`
+            : ''
+        }
+      </form>
+      <div class="stats-grid">
+        <div class="stat-box"><strong>${snap.profile.wins}</strong><span>${escapeHtml(t.profileWins)}</span></div>
+        <div class="stat-box"><strong>${accuracy}%</strong><span>${escapeHtml(t.profileAccuracy)}</span></div>
+        <div class="stat-box"><strong>${snap.profile.bestCombo}×</strong><span>${escapeHtml(t.profileBestCombo)}</span></div>
+        <div class="stat-box"><strong>${snap.profile.dailyStreak}</strong><span>${escapeHtml(t.profileDailyStreak)}</span></div>
+      </div>
+      <div class="sync-section">
+        <div class="themes-section__title">${escapeHtml(t.syncSectionTitle)}</div>
+        <p class="sync-hint">${escapeHtml(t.syncSectionHint)}</p>
+        <div class="sync-own-row">
+          <code class="sync-code-pill">${escapeHtml(syncCodeText)}</code>
+          ${
+            snap.profile.syncCode
+              ? `<button type="button" class="btn btn--sm" data-action="reveal-sync-code">
+                  ${escapeHtml(snap.syncCodeRevealed ? '•••' : t.syncRevealCode)}
+                </button>
+                <button type="button" class="btn btn--sm" data-action="copy-sync-code">
+                  ${escapeHtml(snap.syncCodeCopied ? t.syncCopied : t.syncCopyCode)}
+                </button>`
+              : ''
+          }
+        </div>
+        <form class="cloud-field-row" data-form="link-sync-code">
+          <input
+            id="sync-code-input"
+            class="cloud-input cloud-input--mono"
+            type="text"
+            maxlength="14"
+            autocomplete="off"
+            spellcheck="false"
+            value="${escapeHtml(snap.syncCodeDraft)}"
+            placeholder="${escapeHtml(t.syncInputPlaceholder)}"
+          />
+          <button type="submit" class="btn btn--magenta btn--sm" ${snap.syncBusy || snap.syncCodeDraft.trim().length < 8 ? 'disabled' : ''}>
+            ${escapeHtml(t.syncRestoreAction)}
+          </button>
+        </form>
+        ${
+          snap.syncStatus
+            ? `<div class="cloud-status cloud-status--${snap.syncStatus.kind}" role="status">${escapeHtml(snap.syncStatus.text)}</div>`
+            : ''
+        }
+      </div>
     `;
-  }).join('');
+  } else {
+    const data = snap.leaderboardData;
+    if (snap.leaderboardLoading) {
+      bodyHtml = `<div class="lb-empty">${escapeHtml(t.leaderboardLoading)}</div>`;
+    } else if (!data || data.tab !== snap.profileTab) {
+      bodyHtml = `<div class="lb-empty">${escapeHtml(t.leaderboardOffline)}</div>`;
+    } else if (data.tab === 'daily') {
+      const rowsHtml =
+        data.entries.length === 0
+          ? `<div class="lb-empty">${escapeHtml(t.leaderboardDailyEmpty)}</div>`
+          : `
+            <div class="lb-table">
+              <div class="lb-row lb-row--head">
+                <span>#</span>
+                <span>${escapeHtml(t.leaderboardColPlayer)}</span>
+                <span>${escapeHtml(t.leaderboardColShots)}</span>
+                <span>${escapeHtml(t.leaderboardColAcc)}</span>
+              </div>
+              ${data.entries
+                .map(
+                  (e) => `
+                    <div class="lb-row ${e.isSelf ? 'is-self' : ''}">
+                      <span class="lb-rank">${e.rank}</span>
+                      <span class="lb-name">${escapeHtml(e.nickname)}</span>
+                      <span class="lb-val">${e.shots}</span>
+                      <span class="lb-val">${e.accuracy}%</span>
+                    </div>
+                  `,
+                )
+                .join('')}
+            </div>
+            ${
+              data.selfEntry && !data.entries.some((e) => e.isSelf)
+                ? `<div class="lb-self-footer">
+                    <span>${escapeHtml(t.leaderboardYourRank)}: <strong>#${data.selfEntry.rank}</strong></span>
+                    <span>${data.selfEntry.shots} · ${data.selfEntry.accuracy}%</span>
+                  </div>`
+                : ''
+            }
+          `;
+      bodyHtml = `
+        <div class="lb-subhead">${escapeHtml(t.modeDaily(dailyNum))} · ${escapeHtml(data.dateKey)}</div>
+        ${rowsHtml}
+      `;
+    } else {
+      const rowsHtml =
+        data.entries.length === 0
+          ? `<div class="lb-empty">${escapeHtml(t.leaderboardEloEmpty)}</div>`
+          : `
+            <div class="lb-table">
+              <div class="lb-row lb-row--head">
+                <span>#</span>
+                <span>${escapeHtml(t.leaderboardColPlayer)}</span>
+                <span>${escapeHtml(t.leaderboardColElo)}</span>
+                <span>${escapeHtml(t.leaderboardColWins)}</span>
+              </div>
+              ${data.entries
+                .map(
+                  (e) => `
+                    <div class="lb-row ${e.isSelf ? 'is-self' : ''}">
+                      <span class="lb-rank">${e.rank}</span>
+                      <span class="lb-name">${escapeHtml(e.nickname)}</span>
+                      <span class="lb-val lb-val--elo">${e.elo}</span>
+                      <span class="lb-val">${e.onlineWins}</span>
+                    </div>
+                  `,
+                )
+                .join('')}
+            </div>
+            ${
+              data.selfEntry && !data.entries.some((e) => e.isSelf)
+                ? `<div class="lb-self-footer">
+                    <span>${escapeHtml(t.leaderboardYourRank)}: <strong>#${data.selfEntry.rank}</strong></span>
+                    <span>${data.selfEntry.elo} ELO</span>
+                  </div>`
+                : ''
+            }
+          `;
+      bodyHtml = rowsHtml;
+    }
+  }
 
   return `
     <div class="modal-backdrop hud-interactive" data-backdrop-profile="1" role="dialog" aria-modal="true" aria-label="${escapeHtml(t.profileTitle)}">
       <div class="modal-card modal-card--profile">
         <div class="profile-head">
-          <h3>${escapeHtml(t.profileTitle)}</h3>
-          <span class="rank-badge">${escapeHtml(t.profileRankLabel)}: ${escapeHtml(t.rankNames[rank])}</span>
+          <h3>${escapeHtml(snap.profile.nickname || t.rankNames[rank])}</h3>
+          <div class="profile-badges">
+            <span class="rank-badge">${escapeHtml(t.rankNames[rank])}</span>
+            <span class="elo-badge">${snap.profile.elo} ELO</span>
+          </div>
         </div>
-        <div class="stats-grid">
-          <div class="stat-box"><strong>${snap.profile.wins}</strong><span>${escapeHtml(t.profileWins)}</span></div>
-          <div class="stat-box"><strong>${accuracy}%</strong><span>${escapeHtml(t.profileAccuracy)}</span></div>
-          <div class="stat-box"><strong>${snap.profile.bestCombo}×</strong><span>${escapeHtml(t.profileBestCombo)}</span></div>
-          <div class="stat-box"><strong>${snap.profile.dailyStreak}</strong><span>${escapeHtml(t.profileDailyStreak)}</span></div>
-        </div>
-        <div class="themes-section">
-          <div class="themes-section__title">${escapeHtml(t.themesSectionTitle)}</div>
-          <div class="themes-grid">${themesHtml}</div>
+        ${tabsHtml}
+        <div class="profile-tab-body">
+          ${bodyHtml}
         </div>
         <div class="card-actions">
           <button type="button" class="btn btn--primary" data-action="toggle-profile">${escapeHtml(t.profileClose)}</button>
@@ -702,11 +877,18 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
             t.themeUnlockedToast(snap.newlyUnlockedThemes.map((id) => t.themeNames[id]).join(', ')),
           )}</div>`
         : '';
+    const eloDeltaHtml =
+      snap.eloDelta !== null
+        ? `<div class="elo-delta-pill ${snap.eloDelta.delta >= 0 ? 'is-gain' : 'is-loss'}">${escapeHtml(
+            t.eloDeltaLabel(snap.eloDelta.delta, snap.eloDelta.after),
+          )}</div>`
+        : '';
     overlayHtml = `
       <div class="curtain-overlay curtain-overlay--endgame hud-interactive">
         <div class="curtain-card">
           ${snap.isDailyMatch ? `<span class="daily-pill daily-pill--endgame">${escapeHtml(t.dailyBadge(dailyNum))}</span>` : ''}
           <h2>${escapeHtml(heading)}</h2>
+          ${eloDeltaHtml}
           ${forfeitText ? `<p class="forfeit-note">${escapeHtml(forfeitText)}</p>` : ''}
           ${unlockBannerHtml}
           <div class="stats-grid">

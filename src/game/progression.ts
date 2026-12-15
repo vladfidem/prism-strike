@@ -6,6 +6,7 @@ import {
   type PlacedResonator,
   type PlayerBoardView,
 } from './engine.mjs';
+import { INITIAL_ELO, isValidPlayerId } from './elo.mjs';
 import type { BotDifficulty } from './ai';
 
 export type ArenaThemeId = 'cyber' | 'solar' | 'amethyst' | 'emerald';
@@ -74,6 +75,10 @@ export interface DailyRecord {
 
 export interface PlayerProfile {
   version: 1;
+  playerId: string;
+  syncCode: string | null;
+  nickname: string | null;
+  elo: number;
   gamesPlayed: number;
   wins: number;
   onlineWins: number;
@@ -91,9 +96,21 @@ const STORAGE_KEY = 'prism-strike:profile:v1';
 const DAILY_EPOCH_UTC = Date.UTC(2026, 11, 15); // 2026-12-15 -> Daily #1
 const MAX_DAILY_HISTORY = 60;
 
-export function createDefaultProfile(): PlayerProfile {
+export function generateClientPlayerId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const part = () => Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+  return `ps_${part()}${part()}${part()}`;
+}
+
+export function createDefaultProfile(playerId = generateClientPlayerId()): PlayerProfile {
   return {
     version: 1,
+    playerId,
+    syncCode: null,
+    nickname: null,
+    elo: INITIAL_ELO,
     gamesPlayed: 0,
     wins: 0,
     onlineWins: 0,
@@ -246,6 +263,10 @@ export function recordMatchOutcome(
 
   const next: PlayerProfile = {
     version: 1,
+    playerId: prev.playerId,
+    syncCode: prev.syncCode,
+    nickname: prev.nickname,
+    elo: prev.elo,
     gamesPlayed: prev.gamesPlayed + 1,
     wins: prev.wins + (outcome.won ? 1 : 0),
     onlineWins: prev.onlineWins + (outcome.won && outcome.isOnline ? 1 : 0),
@@ -273,6 +294,10 @@ export function loadPlayerProfile(): PlayerProfile {
     const themeValid = ARENA_THEMES.some((t) => t.id === parsed.selectedTheme);
     const merged: PlayerProfile = {
       version: 1,
+      playerId: isValidPlayerId(parsed.playerId) ? parsed.playerId : base.playerId,
+      syncCode: typeof parsed.syncCode === 'string' && parsed.syncCode.length > 0 ? parsed.syncCode : null,
+      nickname: typeof parsed.nickname === 'string' && parsed.nickname.trim().length > 0 ? parsed.nickname.trim() : null,
+      elo: typeof parsed.elo === 'number' && Number.isFinite(parsed.elo) && parsed.elo >= 100 ? Math.round(parsed.elo) : INITIAL_ELO,
       gamesPlayed: typeof parsed.gamesPlayed === 'number' && parsed.gamesPlayed >= 0 ? parsed.gamesPlayed : base.gamesPlayed,
       wins: typeof parsed.wins === 'number' && parsed.wins >= 0 ? parsed.wins : base.wins,
       onlineWins: typeof parsed.onlineWins === 'number' && parsed.onlineWins >= 0 ? parsed.onlineWins : base.onlineWins,

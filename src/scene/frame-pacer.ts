@@ -16,17 +16,17 @@ export class FramePacer {
   }
 
   shouldRender(now: number, activeFps: number | null, busy = false): boolean {
-    if (activeFps === null) {
-      this.idle = false;
-      this.nextDraw = 0;
-      return true;
-    }
     if (busy) this.wake(now);
     const idle = now >= this.activeUntil;
     if (this.idle !== idle) this.nextDraw = now;
     this.idle = idle;
+    const fps = idle ? IDLE_FPS : activeFps;
+    if (fps === null) {
+      this.nextDraw = 0;
+      return true;
+    }
     if (now + 1 < this.nextDraw) return false;
-    const interval = 1000 / (this.idle ? IDLE_FPS : activeFps);
+    const interval = 1000 / fps;
     // Preserve the fractional remainder on 90/144 Hz displays, but never catch up after a stall.
     if (now - this.nextDraw >= interval) this.nextDraw = now;
     this.nextDraw += interval;

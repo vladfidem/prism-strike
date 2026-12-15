@@ -94,12 +94,14 @@ const HORIZON_FRAG = /* glsl */ `
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
   }
 
-  // Uniform visibility skips the distance fields of the hidden tray or board.
-  vec2 boardLighting(vec2 xz, vec3 board, vec2 halfSize, float radius, vec2 fade, float falloff) {
-    if (board.z <= 0.0) return vec2(1.0, 0.0);
-    vec2 delta = xz - board.xy;
-    float clear = smoothstep(fade.x, fade.y, sdRoundedBox(delta, halfSize, radius));
-    return vec2(mix(1.0, clear, board.z), exp(-length(delta) * falloff) * board.z);
+  float boardMask(vec2 delta, float shown, vec2 halfSize, float radius, vec2 fade) {
+    if (shown <= 0.0) return 1.0;
+    return mix(1.0, smoothstep(fade.x, fade.y, sdRoundedBox(delta, halfSize, radius)), shown);
+  }
+
+  float boardGlow(vec2 delta, float shown, float falloff) {
+    if (shown <= 0.0) return 0.0;
+    return exp(-length(delta) * falloff) * shown;
   }
 
   float gridLine(vec2 grid, vec2 fw, float coreWidth, float glowWidth) {
@@ -126,30 +128,39 @@ const HORIZON_FRAG = /* glsl */ `
       return;
     }
 
-    vec2 selfLight = boardLighting(xz, uSelfBoard, vec2(6.6), 0.9, vec2(0.8, 7.6), 0.15);
-    vec2 enemyLight = boardLighting(xz, uEnemyBoard, vec2(6.6), 0.9, vec2(0.8, 7.6), 0.15);
-    vec2 trayLight = boardLighting(xz, uTrayBoard, vec2(5.4, 4.2), 0.8, vec2(0.6, 6.2), 0.18);
-    float boardClear = selfLight.x * enemyLight.x * trayLight.x;
+    vec2 selfDelta = xz - uSelfBoard.xy;
+    vec2 enemyDelta = xz - uEnemyBoard.xy;
+    vec2 trayDelta = xz - uTrayBoard.xy;
 
     // Both line scales share the same world-space derivatives. Nodes reuse the major grid.
     vec2 minorFw = max(pixel / 2.4, vec2(0.0005));
     vec2 majorFw = max(pixel / 7.2, vec2(0.0005));
     vec2 minorGrid = abs(fract(xz / 2.4 - 0.5) - 0.5) / minorFw;
     vec2 majorGrid = abs(fract(xz / 7.2 - 0.5) - 0.5) / majorFw;
-    float minor = gridLine(minorGrid, minorFw, 0.95, 2.4) * 0.13;
-    float major = gridLine(majorGrid, majorFw, 1.25, 3.4) * 0.34;
-    float nodes = gridNodes(majorGrid, majorFw) * 0.28;
-    float lines = clamp(minor + major + nodes, 0.0, 0.85) * boardClear;
-
     vec3 cyanTint = uPrimaryTint;
     vec3 magentaTint = uSecondaryTint;
-    vec3 baseGrad = mix(cyanTint, magentaTint, smoothstep(-18.0, 18.0, xz.x));
+    vec3 gridCol = vec3(0.0);
+    // Beyond both smoothstep endpoints the lines and nodes contribute exactly zero.
+    const float minorWidth = 2.4;
+    const float majorWidth = 3.4;
+    if (min(minorGrid.x, minorGrid.y) < minorWidth || min(majorGrid.x, majorGrid.y) < majorWidth) {
+      float boardClear = boardMask(selfDelta, uSelfBoard.z, vec2(6.6), 0.9, vec2(0.8, 7.6))
+                       * boardMask(enemyDelta, uEnemyBoard.z, vec2(6.6), 0.9, vec2(0.8, 7.6))
+                       * boardMask(trayDelta, uTrayBoard.z, vec2(5.4, 4.2), 0.8, vec2(0.6, 6.2));
+      float minor = gridLine(minorGrid, minorFw, 0.95, minorWidth) * 0.13;
+      float major = gridLine(majorGrid, majorFw, 1.25, majorWidth) * 0.34;
+      float nodes = gridNodes(majorGrid, majorFw) * 0.28;
+      float lines = clamp(minor + major + nodes, 0.0, 0.85) * boardClear;
+      vec3 baseGrad = mix(cyanTint, magentaTint, smoothstep(-18.0, 18.0, xz.x));
+      float pulse = 0.78 + 0.22 * sin(dist * 0.26 - uTime * 1.1);
+      gridCol = baseGrad * (0.34 * pulse) * lines;
+    }
 
-    float pulse = 0.78 + 0.22 * sin(dist * 0.26 - uTime * 1.1);
-    vec3 gridCol = baseGrad * (0.34 * pulse);
-
-    vec3 floorGlow = (cyanTint * (selfLight.y + trayLight.y * 0.55) + magentaTint * enemyLight.y) * 0.042;
-    vec3 finalCol = (gridCol * lines + floorGlow) * radialFade;
+    float selfGlow = boardGlow(selfDelta, uSelfBoard.z, 0.15);
+    float enemyGlow = boardGlow(enemyDelta, uEnemyBoard.z, 0.15);
+    float trayGlow = boardGlow(trayDelta, uTrayBoard.z, 0.18);
+    vec3 floorGlow = (cyanTint * (selfGlow + trayGlow * 0.55) + magentaTint * enemyGlow) * 0.042;
+    vec3 finalCol = (gridCol + floorGlow) * radialFade;
 
     gl_FragColor = vec4(finalCol, 1.0);
   }

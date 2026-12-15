@@ -194,6 +194,8 @@ export class BoardView {
       trackMat(new THREE.MeshStandardMaterial({ color: 0x070818, metalness: 0.88, roughness: 0.42, fog: false })),
     );
     underPlate.position.y = -1.16;
+    // Draw the opaque base after the tiles so covered fragments fail the depth test early.
+    underPlate.renderOrder = 1;
     this.group.add(underPlate);
 
     // Smooth cylindrical HDR neon perimeter tubes with analytical soft edges and fog disabled
@@ -1005,8 +1007,10 @@ export class BoardView {
 
     const ghostRow = this.ghostReticle.isActive() && this.ghostCoord ? this.ghostCoord.row : -1;
     const ghostCol = this.ghostReticle.isActive() && this.ghostCoord ? this.ghostCoord.col : -1;
-    this.tileGrid.update(time, dt, reducedMotion, this.activeTurnBoost, ghostRow, ghostCol);
-    this.syncInstancedMarkers();
+    const moved = this.tileGrid.update(time, dt, reducedMotion, this.activeTurnBoost, ghostRow, ghostCol);
+    if (moved && (this.voidRingInstanced.visible || this.clearedInstanced.visible)) {
+      this.syncInstancedMarkers();
+    }
 
     for (const entry of this.resonators.values()) {
       entry.handle.baseY = this.averageTileHeightForCells(entry.cells);

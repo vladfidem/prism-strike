@@ -82,12 +82,31 @@ describe('Cloud profile, unique nicknames, Sync Code transfer, ELO & leaderboard
     const c1Recase = await store.claimNickname(p1, 'CYBERWOLF');
     expect(c1Recase.ok).toBe(true);
 
+    // Changing nickname frees the old nickname for another player
+    const c1Rename = await store.claimNickname(p1, 'NeonFox');
+    expect(c1Rename.ok).toBe(true);
+    if (!c1Rename.ok) return;
+    expect(c1Rename.profile.nickname).toBe('NeonFox');
+
+    const c2ClaimsOld = await store.claimNickname(p2, 'CyberWolf');
+    expect(c2ClaimsOld.ok).toBe(true);
+    if (!c2ClaimsOld.ok) return;
+    expect(c2ClaimsOld.profile.nickname).toBe('CyberWolf');
+
+    // Original player can no longer reclaim their old nickname once taken by p2
+    const c1ReclaimOld = await store.claimNickname(p1, 'cyberwolf');
+    expect(c1ReclaimOld.ok).toBe(false);
+    if (!c1ReclaimOld.ok) {
+      expect(c1ReclaimOld.status).toBe(409);
+      expect(c1ReclaimOld.reason).toBe('nickname-taken');
+    }
+
     // Second device links via Sync Code and receives full progress + theme + daily history
     const linked = await store.linkBySyncCode(s1.profile.syncCode!.replaceAll('-', '').toLowerCase());
     expect(linked.ok).toBe(true);
     if (!linked.ok) return;
     expect(linked.profile.playerId).toBe(p1);
-    expect(linked.profile.nickname).toBe('CYBERWOLF');
+    expect(linked.profile.nickname).toBe('NeonFox');
     expect(linked.profile.wins).toBe(4);
     expect(linked.profile.selectedTheme).toBe('emerald');
     expect(linked.profile.dailyHistory['2026-12-15']?.shots).toBe(29);

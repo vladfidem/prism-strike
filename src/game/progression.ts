@@ -93,7 +93,10 @@ export interface PlayerProfile {
 }
 
 const STORAGE_KEY = 'prism-strike:profile:v1';
+const NICKNAME_PROMPT_KEY = 'prism-strike:nickname-prompt:v1';
 const DAILY_EPOCH_UTC = Date.UTC(2026, 11, 15); // 2026-12-15 -> Daily #1
+
+export type NicknamePromptState = 'unseen' | 'dismissed' | 'completed';
 const MAX_DAILY_HISTORY = 60;
 
 export function generateClientPlayerId(): string {
@@ -323,6 +326,26 @@ export function savePlayerProfile(profile: PlayerProfile): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export function loadNicknamePromptState(): NicknamePromptState {
+  if (typeof window === 'undefined') return 'unseen';
+  try {
+    const raw = window.localStorage.getItem(NICKNAME_PROMPT_KEY);
+    if (raw === 'dismissed' || raw === 'completed') return raw;
+    return 'unseen';
+  } catch {
+    return 'unseen';
+  }
+}
+
+export function saveNicknamePromptState(state: NicknamePromptState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(NICKNAME_PROMPT_KEY, state);
   } catch {
     // Ignore storage quota or private-mode errors
   }

@@ -34,10 +34,13 @@ import {
   getDailyChallengeNumber,
   getLocalDateKey,
   isThemeUnlocked,
+  loadNicknamePromptState,
   loadPlayerProfile,
   recordMatchOutcome,
+  saveNicknamePromptState,
   savePlayerProfile,
   type ArenaThemeId,
+  type NicknamePromptState,
   type PlayerProfile,
 } from './game/progression';
 import { DICTIONARIES, detectInitialLocale, saveLocale, type Locale } from './i18n';
@@ -129,6 +132,8 @@ export class PrismStrikeApp {
   private nicknameDraft = this.profile.nickname ?? '';
   private nicknameBusy = false;
   private nicknameStatus: { kind: 'ok' | 'err'; text: string } | null = null;
+  private nicknamePromptState: NicknamePromptState = loadNicknamePromptState();
+  private nicknamePromptOpen = false;
   private syncCodeRevealed = false;
   private syncCodeCopied = false;
   private syncCodeCopyTimer: number | null = null;
@@ -312,6 +317,9 @@ export class PrismStrikeApp {
         }
       },
       onSaveNickname: (nickname) => void this.saveCloudNickname(nickname),
+      onDismissNicknamePrompt: () => {
+        this.dismissNicknamePrompt(true);
+      },
       onToggleRevealSyncCode: () => {
         this.syncCodeRevealed = !this.syncCodeRevealed;
         this.renderHud();
@@ -573,8 +581,20 @@ export class PrismStrikeApp {
     }
   }
 
+  private dismissNicknamePrompt(shouldRender: boolean): void {
+    this.nicknamePromptOpen = false;
+    if (this.nicknamePromptState === 'unseen') {
+      this.nicknamePromptState = 'dismissed';
+      saveNicknamePromptState('dismissed');
+    }
+    if (shouldRender) {
+      this.renderHud();
+    }
+  }
+
   private async saveCloudNickname(rawNickname: string): Promise<void> {
     const t = DICTIONARIES[this.locale];
+    const previousNickname = this.profile.nickname;
     this.nicknameDraft = rawNickname;
     this.nicknameBusy = true;
     this.nicknameStatus = null;
@@ -585,8 +605,13 @@ export class PrismStrikeApp {
     if (res.ok) {
       this.profile = res.profile;
       this.nicknameDraft = res.profile.nickname ?? rawNickname.trim();
+      this.nicknamePromptOpen = false;
+      this.nicknamePromptState = 'completed';
+      saveNicknamePromptState('completed');
+      this.leaderboardData = null;
       savePlayerProfile(this.profile);
-      this.nicknameStatus = { kind: 'ok', text: t.nicknameSaved };
+      const changed = Boolean(previousNickname && previousNickname !== res.profile.nickname);
+      this.nicknameStatus = { kind: 'ok', text: changed ? t.nicknameChanged : t.nicknameSaved };
       this.sound.playConfirm();
     } else {
       const msg =
@@ -633,6 +658,11 @@ export class PrismStrikeApp {
       this.lan.setPlayerId(this.profile.playerId);
       this.nicknameDraft = this.profile.nickname ?? '';
       this.nicknameStatus = null;
+      if (this.profile.nickname) {
+        this.nicknamePromptOpen = false;
+        this.nicknamePromptState = 'completed';
+        saveNicknamePromptState('completed');
+      }
       this.syncCodeDraft = '';
       this.syncCodeRevealed = false;
       this.applyArenaTheme(this.profile.selectedTheme);
@@ -905,6 +935,9 @@ export class PrismStrikeApp {
     this.newlyUnlockedThemes = [];
     this.copiedResultCard = false;
     this.profileOpen = false;
+    if (this.nicknamePromptOpen) {
+      this.dismissNicknamePrompt(false);
+    }
     this.opponentCallsign = null;
     this.eloDelta = null;
     this.dailyDateKey = getLocalDateKey();
@@ -1603,6 +1636,11 @@ export class PrismStrikeApp {
       savePlayerProfile(this.profile);
       void this.syncProfileInBackground();
     }
+    if (!this.profile.nickname && this.nicknamePromptState === 'unseen') {
+      this.nicknamePromptOpen = true;
+      this.nicknameDraft = '';
+      this.nicknameStatus = null;
+    }
     if (this.mode === 'hotseat' || view.winner === view.viewerIndex) {
       this.sound.playVictory();
     } else {
@@ -1755,6 +1793,9 @@ export class PrismStrikeApp {
 
   private requestRematch(): void {
     this.sound.unlock();
+    if (this.nicknamePromptOpen) {
+      this.dismissNicknamePrompt(false);
+    }
     if (this.mode === 'lan') {
       this.waitingRematch = true;
       this.lan.requestRematch();
@@ -1856,6 +1897,8 @@ export class PrismStrikeApp {
       nicknameDraft: this.nicknameDraft,
       nicknameBusy: this.nicknameBusy,
       nicknameStatus: this.nicknameStatus,
+      nicknamePromptOpen: this.nicknamePromptOpen,
+      nicknamePromptDismissed: this.nicknamePromptState === 'dismissed',
       syncCodeRevealed: this.syncCodeRevealed,
       syncCodeCopied: this.syncCodeCopied,
       syncCodeDraft: this.syncCodeDraft,

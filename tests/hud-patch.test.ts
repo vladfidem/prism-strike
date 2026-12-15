@@ -98,6 +98,8 @@ function makeBattleSnapshot(zoom = 1.0): HudSnapshot {
     nicknameDraft: '',
     nicknameBusy: false,
     nicknameStatus: null,
+    nicknamePromptOpen: false,
+    nicknamePromptDismissed: false,
     syncCodeRevealed: false,
     syncCodeCopied: false,
     syncCodeDraft: '',
@@ -212,6 +214,82 @@ describe('HudView incremental zoom patch and innerHTML deduplication', () => {
     expect(fake.root.innerHTML).toContain('data-action="reveal-shield"');
     expect(fake.root.innerHTML).toContain('btn btn--primary');
     expect(fake.root.innerHTML).not.toContain('shield-progress');
+
+    hud.dispose();
+  });
+
+  it('renders post-game nickname prompt once and shows lobby profile dot when skipped without nickname', () => {
+    const fake = createFakeRoot();
+    const hud = new HudView(fake.root, noopActions);
+    const finishedSnap: HudSnapshot = {
+      ...makeBattleSnapshot(1.0),
+      screen: 'finished',
+      locale: 'uk',
+      nicknamePromptOpen: true,
+      matchView: {
+        phase: 'finished',
+        viewerIndex: 0,
+        activePlayer: 0,
+        winner: 0,
+        tension: 0,
+        config: { overdriveEnabled: true },
+        self: {
+          remainingSegments: 8,
+          overdrive: 0,
+          combo: 2,
+          fleetStatus: [],
+          stats: { shots: 24, hits: 20, maxCombo: 4, shattered: 10 },
+        },
+        enemy: {
+          remainingSegments: 0,
+          overdrive: 0,
+          combo: 0,
+          fleetStatus: [],
+          stats: { shots: 20, hits: 12, maxCombo: 2, shattered: 5 },
+        },
+      } as unknown as HudSnapshot['matchView'],
+    };
+
+    hud.render(finishedSnap);
+    expect(fake.root.innerHTML).toContain('postgame-nick-prompt');
+    expect(fake.root.innerHTML).toContain('data-action="dismiss-nickname-prompt"');
+
+    const lobbyDismissedSnap: HudSnapshot = {
+      ...makeBattleSnapshot(1.0),
+      screen: 'lobby',
+      locale: 'uk',
+      nicknamePromptDismissed: true,
+    };
+    hud.render(lobbyDismissedSnap);
+    expect(fake.root.innerHTML).toContain('profile-pill__dot');
+
+    const lobbyNamedSnap: HudSnapshot = {
+      ...lobbyDismissedSnap,
+      profile: { ...lobbyDismissedSnap.profile, nickname: 'NeonFox' },
+    };
+    hud.render(lobbyNamedSnap);
+    expect(fake.root.innerHTML).not.toContain('profile-pill__dot');
+
+    hud.dispose();
+  });
+
+  it('renders sync code pill as a direct click-to-reveal button without an eye icon', () => {
+    const fake = createFakeRoot();
+    const hud = new HudView(fake.root, noopActions);
+    const base = makeBattleSnapshot(1.0);
+    const profileSnap: HudSnapshot = {
+      ...base,
+      screen: 'lobby',
+      locale: 'uk',
+      profileOpen: true,
+      profile: { ...base.profile, syncCode: 'PRSM-ABCD-2345' },
+    };
+
+    hud.render(profileSnap);
+    expect(fake.root.innerHTML).toContain('class="sync-code-pill"');
+    expect(fake.root.innerHTML).toContain('data-action="reveal-sync-code"');
+    expect(fake.root.innerHTML).toContain('data-action="copy-sync-code"');
+    expect(fake.root.innerHTML).not.toContain('sync-code-pill__icon');
 
     hud.dispose();
   });

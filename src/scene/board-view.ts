@@ -41,6 +41,7 @@ interface HologramEntry {
   data: PlacedResonator;
   cells: GridCoord[];
   group: THREE.Group;
+  setColor: (nextHex: number) => void;
   update: (time: number, lift?: number) => void;
   dispose: () => void;
 }
@@ -113,6 +114,7 @@ export class BoardView {
   readonly hitPlane: THREE.Mesh;
 
   private accentHex: number;
+  private opponentAccentHex: number;
   private readonly accentColor: THREE.Color;
   private readonly anisotropy: number;
   private readonly tileGrid: TileGrid;
@@ -153,6 +155,9 @@ export class BoardView {
   private ghostCoord: GridCoord | null = null;
 
   private readonly cloakMesh: THREE.Mesh;
+  private readonly cloakMat: THREE.MeshBasicMaterial;
+  private readonly colRulerMat: THREE.MeshBasicMaterial;
+  private readonly rowRulerMat: THREE.MeshBasicMaterial;
   private readonly rimTubeMat: THREE.ShaderMaterial;
   private readonly strutTubeMat: THREE.ShaderMaterial;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
@@ -173,6 +178,7 @@ export class BoardView {
     this.side = side;
     this.anisotropy = anisotropy;
     this.accentHex = side === 'self' ? 0x12f2ff : 0xff2bd6;
+    this.opponentAccentHex = side === 'self' ? 0xff2bd6 : 0x12f2ff;
     this.accentColor = new THREE.Color(this.accentHex);
 
     const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -217,24 +223,31 @@ export class BoardView {
       trackGeo,
     });
 
-    // HiDPI coordinate rulers cleanly clear of the glowing perimeter rail at both desktop & portrait camera pitches
-    const rulerCss = side === 'self' ? '#b8faff' : '#ffb8e8';
-    const colTex = createRulerTexture(LETTERS, true, rulerCss, anisotropy);
-    const rowTex = createRulerTexture(NUMBERS, false, rulerCss, anisotropy);
+    // HiDPI coordinate rulers cleanly clear of the glowing perimeter rail at both desktop & portrait camera pitches.
+    // Rendered in white so material tinting follows live Arena Theme switches with zero canvas redraws.
+    const colTex = createRulerTexture(LETTERS, true, '#ffffff', anisotropy);
+    const rowTex = createRulerTexture(NUMBERS, false, '#ffffff', anisotropy);
     this.ownedTextures.push(colTex, rowTex);
+    const rulerTint = this.accentColor.clone().lerp(new THREE.Color(0xffffff), 0.56);
 
+    this.colRulerMat = trackMat(
+      new THREE.MeshBasicMaterial({ map: colTex, color: rulerTint.clone(), transparent: true, depthWrite: false, fog: false }),
+    );
     const colStrip = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(gridSpan, 0.52)),
-      trackMat(new THREE.MeshBasicMaterial({ map: colTex, transparent: true, depthWrite: false, fog: false })),
+      this.colRulerMat,
     );
     colStrip.rotation.x = -Math.PI / 2;
     colStrip.position.set(0, 0.06, -gridSpan / 2 - 0.34);
     colStrip.renderOrder = 2;
     this.group.add(colStrip);
 
+    this.rowRulerMat = trackMat(
+      new THREE.MeshBasicMaterial({ map: rowTex, color: rulerTint.clone(), transparent: true, depthWrite: false, fog: false }),
+    );
     const rowStrip = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(0.54, gridSpan)),
-      trackMat(new THREE.MeshBasicMaterial({ map: rowTex, transparent: true, depthWrite: false, fog: false })),
+      this.rowRulerMat,
     );
     rowStrip.rotation.x = -Math.PI / 2;
     rowStrip.position.set(-gridSpan / 2 - 0.44, 0.06, 0);
@@ -242,7 +255,7 @@ export class BoardView {
     this.group.add(rowStrip);
 
     // Dual-InstancedMesh 10×10 beveled tile matrix + HDR neon rims (2 draw calls total!)
-    this.tileGrid = new TileGrid(side, this.accentHex);
+    this.tileGrid = new TileGrid(side, this.accentHex, this.opponentAccentHex);
     this.group.add(this.tileGrid.group);
 
     // Shared socket marker & hit-ember geometries + instanced shot markers (<=3 draw calls per board)
@@ -355,21 +368,22 @@ export class BoardView {
     );
 
     // Kinetic vertical-laser targeting reticles
-    this.targetReticle = new LaserReticle(this.group, 0x12f2ff);
-    this.ghostReticle = new LaserReticle(this.group, 0xff2bd6, { ghost: true });
+    this.targetReticle = new LaserReticle(this.group, this.opponentAccentHex);
+    this.ghostReticle = new LaserReticle(this.group, this.opponentAccentHex, { ghost: true });
 
     // Cloak plane for Quick Battle privacy
+    this.cloakMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: this.accentColor.clone().multiplyScalar(0.38),
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
     this.cloakMesh = new THREE.Mesh(
       trackGeo(new THREE.PlaneGeometry(gridSpan - 0.05, gridSpan - 0.05)),
-      trackMat(
-        new THREE.MeshBasicMaterial({
-          color: 0x124866,
-          transparent: true,
-          opacity: 0.14,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      ),
+      this.cloakMat,
     );
     this.cloakMesh.rotation.x = -Math.PI / 2;
     this.cloakMesh.position.y = 0.08;
@@ -385,12 +399,32 @@ export class BoardView {
     this.activeTurnBoost = active ? 1 : 0;
   }
 
-  setAccentColor(hex: number): void {
+  setAccentColor(hex: number, opponentHex?: number): void {
     this.accentHex = hex;
+    if (opponentHex !== undefined) {
+      this.opponentAccentHex = opponentHex;
+    }
     this.accentColor.setHex(hex);
     (this.rimTubeMat.uniforms.uColor!.value as THREE.Color).copy(this.accentColor);
     (this.strutTubeMat.uniforms.uColor!.value as THREE.Color).copy(this.accentColor);
-    this.tileGrid.setAccentColor(hex);
+    this.tileGrid.setAccentColor(hex, this.opponentAccentHex);
+
+    const white = new THREE.Color(0xffffff);
+    this.colRulerMat.color.copy(this.accentColor).lerp(white, 0.56);
+    this.rowRulerMat.color.copy(this.accentColor).lerp(white, 0.56);
+    this.cloakMat.color.copy(this.accentColor).multiplyScalar(0.38);
+    this.targetReticle.setColor(this.opponentAccentHex);
+    this.ghostReticle.setColor(this.opponentAccentHex);
+
+    // Recolor active enemy shattered holograms immediately (self shattered stays damage-crimson)
+    if (this.side === 'enemy') {
+      for (const holo of this.holograms.values()) {
+        holo.setColor(hex);
+      }
+      for (const prebuilt of this.prebuiltHolograms.values()) {
+        prebuilt.setColor(hex);
+      }
+    }
   }
 
   /** Smoothly position and show/hide the board (0 drops & shrinks cleanly out of sight). */
@@ -812,7 +846,7 @@ export class BoardView {
       const topLeft = tileLocalPosition(scan.row, scan.col);
       group.position.set(topLeft.x + TILE_STEP / 2, 0.05, topLeft.z + TILE_STEP / 2);
 
-      const accent = scan.count === 0 ? 0x4da0c0 : scan.count === 1 ? 0x12f2ff : 0xffd644;
+      const accent = scan.count === 0 ? 0x4da0c0 : scan.count === 1 ? this.opponentAccentHex : 0xffd644;
       const border = createCornerBracketReticle(TILE_STEP * 2 - 0.12, accent);
       group.add(border.group);
 
@@ -883,7 +917,7 @@ export class BoardView {
     const blocked = centerCell.mark !== null;
     const pos = tileLocalPosition(coord.row, coord.col);
     this.scratchPos.set(pos.x, this.tileGrid.heightAt(coord.row, coord.col) + 0.06, pos.z);
-    this.targetReticle.setColor(tool === 'ricochet' ? 0xff8a3d : 0x12f2ff);
+    this.targetReticle.setColor(tool === 'ricochet' ? 0xff8a3d : this.opponentAccentHex);
     this.targetReticle.show(this.scratchPos, { size: 1, blocked });
 
     if (blocked) return;

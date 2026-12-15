@@ -152,4 +152,26 @@ describe('BoardView hotseat turn-swap synchronization', () => {
 
     board.dispose();
   });
+
+  it('recolors active enemy shattered holograms live when switching Arena Theme', () => {
+    const board = new BoardView('enemy');
+    const spark: PlacedResonator = { id: 'spark-1', type: 'spark', size: 1, row: 2, col: 4, orientation: 'h' };
+
+    board.syncShatteredHolograms([spark], 0xff2bd6);
+    const holos = findHologramGroups(board);
+    expect(holos).toHaveLength(1);
+    const line = holos[0]!.children[0] as THREE.LineSegments;
+    const mat = line.material as THREE.LineBasicMaterial;
+    const before = mat.color.clone();
+
+    // Switch to Emerald theme (secondaryHex = 0xff6b35, primaryHex = 0x22ff99)
+    board.setAccentColor(0xff6b35, 0x22ff99);
+    const expected = new THREE.Color(0xff6b35).multiplyScalar(1.85);
+    expect(mat.color.r).toBeCloseTo(expected.r, 4);
+    expect(mat.color.g).toBeCloseTo(expected.g, 4);
+    expect(mat.color.b).toBeCloseTo(expected.b, 4);
+    expect(mat.color.equals(before)).toBe(false);
+
+    board.dispose();
+  });
 });

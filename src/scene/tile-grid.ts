@@ -31,15 +31,14 @@ export interface TileCellState {
   markerGroup: THREE.Group | null;
 }
 
-const COLOR_MAGENTA = new THREE.Color(0xff2bd6);
 const COLOR_GOLD = new THREE.Color(0xffd644);
 const COLOR_INVALID = new THREE.Color(0xff2a3a);
 const COLOR_VALID = new THREE.Color(0x7dfff0);
 const COLOR_HIT = new THREE.Color(0xff3355);
-const COLOR_SUNK = new THREE.Color(0xffb8f4);
 const COLOR_VOID = new THREE.Color(0x3d63ff);
 const COLOR_CLEARED = new THREE.Color(0x334d82);
 const COLOR_WHITE = new THREE.Color(0xffffff);
+const COLOR_TILE_BASE = new THREE.Color(0x111324);
 
 const TILE_COUNT = BOARD_SIZE * BOARD_SIZE;
 const TILE_W = 0.82;
@@ -119,6 +118,8 @@ export class TileGrid {
   private readonly tileMat: THREE.MeshStandardMaterial;
   private readonly rimMat: THREE.ShaderMaterial;
   private readonly accent: THREE.Color;
+  private readonly opponentAccent: THREE.Color;
+  private readonly sunkColor: THREE.Color;
   private readonly waves: WaveRipple[] = [];
   private lastTime = 0;
 
@@ -126,13 +127,15 @@ export class TileGrid {
   private readonly scratchTileColor = new THREE.Color();
   private readonly scratchRimColor = new THREE.Color();
 
-  constructor(side: 'self' | 'enemy', accentHex: number) {
+  constructor(side: 'self' | 'enemy', accentHex: number, opponentAccentHex = side === 'self' ? 0xff2bd6 : 0x12f2ff) {
     this.side = side;
     this.accent = new THREE.Color(accentHex);
+    this.opponentAccent = new THREE.Color(opponentAccentHex);
+    this.sunkColor = new THREE.Color(accentHex).lerp(COLOR_WHITE, 0.42);
     const { tile, rim } = acquireTileGeometries();
 
     this.tileMat = new THREE.MeshStandardMaterial({
-      color: side === 'self' ? 0x151f40 : 0x22163b,
+      color: COLOR_TILE_BASE.clone().lerp(this.accent, 0.14),
       metalness: 0.78,
       roughness: 0.28,
       envMapIntensity: 1.15,
@@ -195,8 +198,13 @@ export class TileGrid {
     if (this.rimMesh.instanceColor) this.rimMesh.instanceColor.needsUpdate = true;
   }
 
-  setAccentColor(hex: number): void {
+  setAccentColor(hex: number, opponentHex?: number): void {
     this.accent.setHex(hex);
+    if (opponentHex !== undefined) {
+      this.opponentAccent.setHex(opponentHex);
+    }
+    this.sunkColor.copy(this.accent).lerp(COLOR_WHITE, 0.42);
+    this.tileMat.color.copy(COLOR_TILE_BASE).lerp(this.accent, 0.14);
   }
 
   getCell(row: number, col: number): TileCellState | undefined {
@@ -345,7 +353,7 @@ export class TileGrid {
         const idleLumComp = this.side === 'enemy' ? 1.85 : 1.0;
         let rimIntensity: number;
         if (cell.sunk) {
-          this.scratchRimColor.copy(COLOR_SUNK);
+          this.scratchRimColor.copy(this.sunkColor);
           rimIntensity = 1.15 + breath * 0.28 * breathScale;
         } else if (cell.mark === 'hit') {
           this.scratchRimColor.copy(COLOR_HIT);
@@ -377,7 +385,7 @@ export class TileGrid {
           this.scratchRimColor.copy(COLOR_GOLD);
           rimIntensity = 1.5 + Math.sin(time * 12) * 0.3 * breathScale;
         } else if (isGhost) {
-          this.scratchRimColor.copy(COLOR_MAGENTA);
+          this.scratchRimColor.copy(this.opponentAccent);
           rimIntensity = 1.85;
         }
 

@@ -10,7 +10,7 @@ import {
   type ResonatorType,
   type ShotMark,
 } from '../game/engine.mjs';
-import type { ArenaThemeSpec } from '../game/progression';
+import { ARENA_THEMES, type ArenaThemeSpec } from '../game/progression';
 import { BoardView, type BoardSide, type TargetTool } from './board-view';
 import {
   CameraRig,
@@ -117,6 +117,7 @@ export class ArenaScene {
   private width: number;
   private height: number;
   private reducedMotion = false;
+  private activeTheme: ArenaThemeSpec = ARENA_THEMES[0]!;
   private rafId = 0;
   private contextLost = false;
   private renderPaused = false;
@@ -517,7 +518,7 @@ export class ArenaScene {
     const leftShots: Record<string, ShotMark> = { '1,4': 'miss', '6,2': 'miss', '7,7': 'miss' };
     const rightShots: Record<string, ShotMark> = { '2,5': 'miss', '5,6': 'hit', '8,3': 'miss' };
     this.selfBoard.syncResonators(leftFleet, new Set(), 'cyan', true, leftShots);
-    this.selfBoard.syncShatteredHolograms([], 0x12f2ff);
+    this.selfBoard.syncShatteredHolograms([], this.activeTheme.primaryHex);
     this.selfBoard.syncShots(leftShots, true);
     this.selfBoard.syncScans([]);
     this.selfBoard.setCloaked(false);
@@ -526,7 +527,7 @@ export class ArenaScene {
     this.selfBoard.setActiveEmphasis(true);
 
     this.enemyBoard.syncResonators(rightFleet, new Set(), 'magenta', true, rightShots);
-    this.enemyBoard.syncShatteredHolograms([], 0xff2bd6);
+    this.enemyBoard.syncShatteredHolograms([], this.activeTheme.secondaryHex);
     this.enemyBoard.syncShots(rightShots, true);
     this.enemyBoard.syncScans([{ row: 4, col: 5, count: 2, label: '2+' }]);
     this.enemyBoard.setCloaked(false);
@@ -535,16 +536,19 @@ export class ArenaScene {
   }
 
   setTheme(theme: ArenaThemeSpec): void {
+    this.activeTheme = theme;
     this.environment.setThemeColors(theme.primaryHex, theme.secondaryHex, theme.bgHex);
-    this.selfBoard.setAccentColor(theme.primaryHex);
-    this.enemyBoard.setAccentColor(theme.secondaryHex);
+    this.selfBoard.setAccentColor(theme.primaryHex, theme.secondaryHex);
+    this.enemyBoard.setAccentColor(theme.secondaryHex, theme.primaryHex);
     this.placementTray.setAccentColor(theme.primaryHex);
+    this.dragCarrier.setAccentColor(theme.primaryHex);
     setResonatorThemeColors(theme.primaryHex, theme.secondaryHex);
+    this.wake();
   }
 
   syncPlacementBoard(resonators: PlacedResonator[], instant = false, draggingId: string | null = null): void {
     this.selfBoard.syncResonators(resonators, new Set(), 'cyan', instant);
-    this.selfBoard.syncShatteredHolograms([], 0x12f2ff);
+    this.selfBoard.syncShatteredHolograms([], this.activeTheme.primaryHex);
     this.selfBoard.syncShots({}, true);
     this.selfBoard.syncScans([]);
     this.selfBoard.setCloaked(false);
@@ -553,7 +557,7 @@ export class ArenaScene {
     this.placementTray.syncPlacedFleet(resonators, draggingId);
 
     this.enemyBoard.syncResonators([], new Set(), 'magenta', true);
-    this.enemyBoard.syncShatteredHolograms([], 0xff2bd6);
+    this.enemyBoard.syncShatteredHolograms([], this.activeTheme.secondaryHex);
     this.enemyBoard.syncShots({}, true);
     this.enemyBoard.syncScans([]);
     this.enemyBoard.setActiveEmphasis(false);
@@ -595,7 +599,7 @@ export class ArenaScene {
       imm,
       params.enemyShots,
     );
-    this.enemyBoard.syncShatteredHolograms(params.enemyShattered, 0xff2bd6);
+    this.enemyBoard.syncShatteredHolograms(params.enemyShattered, this.activeTheme.secondaryHex);
     this.enemyBoard.syncShots(params.enemyShots, imm);
     this.enemyBoard.syncScans(params.enemyScans);
     this.enemyBoard.setActiveEmphasis(params.isSelfTurn);
@@ -637,11 +641,11 @@ export class ArenaScene {
 
   pulsePlacementCells(cells: GridCoord[]): void {
     for (const c of cells) {
-      this.selfBoard.bounceCell(c.row, c.col, -3.2, 0x12f2ff);
+      this.selfBoard.bounceCell(c.row, c.col, -3.2, this.activeTheme.primaryHex);
     }
     const mid = cells[Math.floor(cells.length / 2)];
     if (mid) {
-      this.selfBoard.applyWaveImpulse(mid.row, mid.col, 2.2, 2.8, 0x12f2ff);
+      this.selfBoard.applyWaveImpulse(mid.row, mid.col, 2.2, 2.8, this.activeTheme.primaryHex);
     }
   }
 
@@ -734,7 +738,7 @@ export class ArenaScene {
   /** Pre-builds shattered hologram geometry before projectile impact to keep destruction frames smooth. */
   prepareShatterHologram(targetSide: BoardSide, resonator: PlacedResonator): void {
     const board = targetSide === 'enemy' ? this.enemyBoard : this.selfBoard;
-    const colorHex = targetSide === 'enemy' ? 0xff2bd6 : 0xff3355;
+    const colorHex = targetSide === 'enemy' ? this.activeTheme.secondaryHex : 0xff3355;
     board.prepareHologram(resonator, colorHex);
   }
 
@@ -742,7 +746,7 @@ export class ArenaScene {
     targetSide: BoardSide;
     row: number;
     col: number;
-    color: number;
+    color?: number;
     onImpact: () => void;
     originCell?: GridCoord;
   }): void {
@@ -759,7 +763,9 @@ export class ArenaScene {
       origin = sourceBoard.worldPointForCell(Math.floor(BOARD_SIZE / 2), params.targetSide === 'enemy' ? 8 : 1, 0.85);
     }
     const dest = targetBoard.worldPointForCell(params.row, params.col, 0.14);
-    this.vfx.launchParabolicBeam(origin, dest, params.color, params.onImpact, 0.36);
+    const beamColor =
+      params.color ?? (params.targetSide === 'enemy' ? this.activeTheme.primaryHex : this.activeTheme.secondaryHex);
+    this.vfx.launchParabolicBeam(origin, dest, beamColor, params.onImpact, 0.36);
   }
 
   launchRicochet(params: {
@@ -805,7 +811,7 @@ export class ArenaScene {
       return;
     }
 
-    const accent = params.targetSide === 'enemy' ? 0xff3355 : 0xff2bd6;
+    const accent = params.targetSide === 'enemy' ? 0xff3355 : this.activeTheme.secondaryHex;
     const isShatter = params.outcome === 'shattered';
     this.vfx.spawnHitPillar(world, accent, isShatter);
     board.applyWaveImpulse(
@@ -827,7 +833,7 @@ export class ArenaScene {
 
     if (isShatter && params.shatteredResonator) {
       const shattered = params.shatteredResonator;
-      const shardColor = params.targetSide === 'enemy' ? 0xff2bd6 : 0x12f2ff;
+      const shardColor = params.targetSide === 'enemy' ? this.activeTheme.secondaryHex : this.activeTheme.primaryHex;
       // Briefly materialize the real 3D resonator, flash white, then burst shards from its exact bounding box!
       const tempMod = board.materializeTempResonator(shattered, params.targetSide === 'enemy' ? 'magenta' : 'cyan');
       tempMod.triggerFlash(3.5);

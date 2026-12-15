@@ -173,7 +173,6 @@ export class BattleDirector {
     }
 
     const isRicochet = next.result.kind === 'ricochet';
-    const beamColor = isRicochet ? 0xffd644 : targetSide === 'enemy' ? 0x2ef2ff : 0xff2d8d;
     this.sound.playShot(isRicochet);
 
     // Pre-build shattered wireframe holograms during projectile flight (360ms before impact)
@@ -188,7 +187,7 @@ export class BattleDirector {
       targetSide,
       row: primary.row,
       col: primary.col,
-      color: beamColor,
+      color: isRicochet ? 0xffd644 : undefined,
       originCell: this.pickLaunchOrigin(currentView, targetSide),
       onImpact: () => {
         if (!this.cb.isActiveSession()) return;

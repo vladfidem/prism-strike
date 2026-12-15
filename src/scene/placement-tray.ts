@@ -31,8 +31,7 @@ const ROW_Z: Record<ResonatorType, number> = {
   spark: 2.65,
 };
 
-const COLOR_CYAN = new THREE.Color(0x12f2ff);
-const COLOR_SELECTED = new THREE.Color(0x7dfff0);
+const COLOR_WHITE = new THREE.Color(0xffffff);
 
 /**
  * Physical 3D neon dock holding all 10 unplaced resonators during the Placement phase.
@@ -46,6 +45,8 @@ export class PlacementTray {
   private readonly captionMat: THREE.MeshBasicMaterial;
   private readonly rimMat: THREE.ShaderMaterial;
   private readonly strutMat: THREE.ShaderMaterial;
+  private readonly accentColor = new THREE.Color(0x12f2ff);
+  private readonly selectedColor = new THREE.Color(0x7dfff0);
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly anisotropy: number;
@@ -81,8 +82,8 @@ export class PlacementTray {
     this.group.add(plate);
 
     // Smooth cylindrical HDR neon perimeter tubes with analytical soft edges and fog disabled
-    this.rimMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44, 0.034));
-    this.strutMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44, 0.024));
+    this.rimMat = trackMat(createNeonTubeMaterial(this.accentColor, 1.44, 0.034));
+    this.strutMat = trackMat(createNeonTubeMaterial(this.accentColor, 1.44, 0.024));
     buildNeonRectFrame(this.group, {
       width: trayW + 0.08,
       depth: trayD + 0.08,
@@ -96,9 +97,17 @@ export class PlacementTray {
       trackGeo,
     });
 
-    // Localized crisp caption tilted gently toward camera
-    const captionTex = createCaptionTexture(caption, 'rgba(180, 249, 255, 0.96)', anisotropy);
-    this.captionMat = trackMat(new THREE.MeshBasicMaterial({ map: captionTex, transparent: true, depthWrite: false, fog: false }));
+    // Localized crisp caption tilted gently toward camera (white text tinted by theme accent)
+    const captionTex = createCaptionTexture(caption, '#ffffff', anisotropy);
+    this.captionMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: captionTex,
+        color: this.accentColor.clone().lerp(COLOR_WHITE, 0.56),
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
     const captionMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(6.0, 0.84)), this.captionMat);
     captionMesh.rotation.x = -Math.PI / 3.1;
     captionMesh.position.set(0, 0.05, -trayD / 2 - 0.56);
@@ -126,7 +135,7 @@ export class PlacementTray {
 
         const padMat = trackMat(
           new THREE.MeshBasicMaterial({
-            color: COLOR_CYAN.clone().multiplyScalar(0.32),
+            color: this.accentColor.clone().multiplyScalar(0.32),
             transparent: true,
             opacity: 0.55,
             toneMapped: false,
@@ -170,13 +179,16 @@ export class PlacementTray {
   }
 
   setAccentColor(hex: number): void {
-    (this.rimMat.uniforms.uColor!.value as THREE.Color).setHex(hex);
-    (this.strutMat.uniforms.uColor!.value as THREE.Color).setHex(hex);
+    this.accentColor.setHex(hex);
+    this.selectedColor.copy(this.accentColor).lerp(COLOR_WHITE, 0.44);
+    (this.rimMat.uniforms.uColor!.value as THREE.Color).copy(this.accentColor);
+    (this.strutMat.uniforms.uColor!.value as THREE.Color).copy(this.accentColor);
+    this.captionMat.color.copy(this.accentColor).lerp(COLOR_WHITE, 0.56);
   }
 
   setCaption(text: string): void {
     const oldMap = this.captionMat.map;
-    this.captionMat.map = createCaptionTexture(text, 'rgba(180, 249, 255, 0.96)', this.anisotropy);
+    this.captionMat.map = createCaptionTexture(text, '#ffffff', this.anisotropy);
     this.captionMat.needsUpdate = true;
     oldMap?.dispose();
   }
@@ -288,20 +300,20 @@ export class PlacementTray {
       const isHovered = !slot.placed && slot.id === this.hoveredSlotId;
 
       if (slot.placed) {
-        slot.padMat.color.copy(COLOR_CYAN).multiplyScalar(0.14);
+        slot.padMat.color.copy(this.accentColor).multiplyScalar(0.14);
         slot.padMat.opacity = 0.28;
         continue;
       }
 
       if (isHovered) {
-        slot.padMat.color.copy(COLOR_SELECTED).multiplyScalar(1.12);
+        slot.padMat.color.copy(this.selectedColor).multiplyScalar(1.12);
         slot.padMat.opacity = 0.86;
       } else if (isSelected) {
         const pulse = 0.68 + (reducedMotion ? 0 : Math.sin(time * 5.2) * 0.18);
-        slot.padMat.color.copy(COLOR_SELECTED).multiplyScalar(pulse);
+        slot.padMat.color.copy(this.selectedColor).multiplyScalar(pulse);
         slot.padMat.opacity = 0.72;
       } else {
-        slot.padMat.color.copy(COLOR_CYAN).multiplyScalar(0.36);
+        slot.padMat.color.copy(this.accentColor).multiplyScalar(0.36);
         slot.padMat.opacity = 0.48;
       }
 

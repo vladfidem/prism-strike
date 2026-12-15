@@ -35,9 +35,8 @@ const MAX_TILT_RAD = 0.22;
 const RETURN_ARRIVE_DIST_SQ = 0.012;
 const RETURN_MAX_DURATION = 0.34;
 
-const COLOR_CYAN = new THREE.Color(0x12f2ff);
-const COLOR_AQUA = new THREE.Color(0x7dfff0);
 const COLOR_INVALID = new THREE.Color(0xff2a3a);
+const COLOR_WHITE = new THREE.Color(0xffffff);
 
 interface ProjectionVisuals {
   group: THREE.Group;
@@ -48,7 +47,7 @@ interface ProjectionVisuals {
   dispose: () => void;
 }
 
-function createFootprintProjection(size: number): ProjectionVisuals {
+function createFootprintProjection(size: number, accentColor: THREE.Color, brightColor: THREE.Color): ProjectionVisuals {
   const group = new THREE.Group();
   const length = size * TILE_STEP - 0.14;
   const width = 0.74;
@@ -64,7 +63,7 @@ function createFootprintProjection(size: number): ProjectionVisuals {
   };
 
   const bracketMat = new THREE.MeshBasicMaterial({
-    color: COLOR_AQUA.clone().multiplyScalar(1.35),
+    color: brightColor.clone().multiplyScalar(1.35),
     transparent: true,
     opacity: 0.9,
     blending: THREE.AdditiveBlending,
@@ -89,7 +88,7 @@ function createFootprintProjection(size: number): ProjectionVisuals {
   }
 
   const fillMat = new THREE.MeshBasicMaterial({
-    color: COLOR_CYAN.clone().multiplyScalar(0.95),
+    color: accentColor.clone().multiplyScalar(0.95),
     transparent: true,
     opacity: 0.16,
     blending: THREE.AdditiveBlending,
@@ -106,7 +105,7 @@ function createFootprintProjection(size: number): ProjectionVisuals {
   // 4 delicate vertical energy tethers from ground corners up to the floating resonator baseplate (unit height, scaled dynamically)
   const tetherGroup = new THREE.Group();
   const tetherMat = new THREE.LineBasicMaterial({
-    color: COLOR_AQUA.clone().multiplyScalar(1.2),
+    color: brightColor.clone().multiplyScalar(1.2),
     transparent: true,
     opacity: 0.42,
     blending: THREE.AdditiveBlending,
@@ -185,10 +184,18 @@ export class DragCarrier {
   private tiltZ = 0;
   private currentScale = 1;
 
+  private readonly accentColor = new THREE.Color(0x12f2ff);
+  private readonly brightColor = new THREE.Color(0x7dfff0);
+
   constructor() {
     this.carrierNode.add(this.tiltNode);
     this.group.add(this.carrierNode);
     this.group.visible = false;
+  }
+
+  setAccentColor(hex: number): void {
+    this.accentColor.setHex(hex);
+    this.brightColor.copy(this.accentColor).lerp(COLOR_WHITE, 0.42);
   }
 
   isDragging(): boolean {
@@ -228,7 +235,7 @@ export class DragCarrier {
     this.handle = handle;
     this.tiltNode.add(handle.group);
 
-    this.projection = createFootprintProjection(spec.size);
+    this.projection = createFootprintProjection(spec.size, this.accentColor, this.brightColor);
     this.projection.group.rotation.y = spec.startYaw;
     this.group.add(this.projection.group);
 
@@ -424,18 +431,18 @@ export class DragCarrier {
       proj.tetherMat.color.copy(COLOR_INVALID).multiplyScalar(1.3);
       proj.tetherMat.opacity = 0.48 * returnFade;
     } else if (this.snapActive) {
-      proj.bracketMat.color.copy(COLOR_AQUA).multiplyScalar(1.45 * pulse);
+      proj.bracketMat.color.copy(this.brightColor).multiplyScalar(1.45 * pulse);
       proj.bracketMat.opacity = 0.94 * returnFade;
-      proj.fillMat.color.copy(COLOR_CYAN).multiplyScalar(1.0);
+      proj.fillMat.color.copy(this.accentColor).multiplyScalar(1.0);
       proj.fillMat.opacity = 0.2 * returnFade;
-      proj.tetherMat.color.copy(COLOR_AQUA).multiplyScalar(1.25);
+      proj.tetherMat.color.copy(this.brightColor).multiplyScalar(1.25);
       proj.tetherMat.opacity = 0.44 * returnFade;
     } else {
-      proj.bracketMat.color.copy(COLOR_AQUA).multiplyScalar(1.25 * pulse);
+      proj.bracketMat.color.copy(this.brightColor).multiplyScalar(1.25 * pulse);
       proj.bracketMat.opacity = 0.72 * returnFade;
-      proj.fillMat.color.copy(COLOR_CYAN).multiplyScalar(0.85);
+      proj.fillMat.color.copy(this.accentColor).multiplyScalar(0.85);
       proj.fillMat.opacity = 0.13 * returnFade;
-      proj.tetherMat.color.copy(COLOR_CYAN).multiplyScalar(1.15);
+      proj.tetherMat.color.copy(this.accentColor).multiplyScalar(1.15);
       proj.tetherMat.opacity = 0.34 * returnFade;
     }
   }

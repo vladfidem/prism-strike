@@ -123,7 +123,6 @@ export class TileGrid {
   private lastTime = 0;
 
   // Scratch objects to guarantee zero heap allocations inside update()
-  private readonly dummyMatrix = new THREE.Matrix4();
   private readonly scratchTileColor = new THREE.Color();
   private readonly scratchRimColor = new THREE.Color();
 
@@ -151,12 +150,14 @@ export class TileGrid {
     this.mesh.frustumCulled = false;
 
     this.rimMesh = new THREE.InstancedMesh(rim, this.rimMat, TILE_COUNT);
-    this.rimMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // Rims have a fixed offset in their geometry and always follow the same transform.
+    this.rimMesh.instanceMatrix = this.mesh.instanceMatrix;
     this.rimMesh.frustumCulled = false;
 
     this.group.add(this.mesh, this.rimMesh);
 
     const halfGrid = 4.5 * TILE_STEP;
+    const matrix = new THREE.Matrix4();
     for (let row = 0; row < BOARD_SIZE; row += 1) {
       const rowCells: TileCellState[] = [];
       for (let col = 0; col < BOARD_SIZE; col += 1) {
@@ -164,9 +165,7 @@ export class TileGrid {
         const baseX = col * TILE_STEP - halfGrid;
         const baseZ = row * TILE_STEP - halfGrid;
 
-        this.dummyMatrix.makeTranslation(baseX, 0, baseZ);
-        this.mesh.setMatrixAt(index, this.dummyMatrix);
-        this.rimMesh.setMatrixAt(index, this.dummyMatrix);
+        this.mesh.setMatrixAt(index, matrix.makeTranslation(baseX, 0, baseZ));
         this.mesh.setColorAt(index, COLOR_WHITE);
         this.rimMesh.setColorAt(index, this.accent);
 
@@ -192,7 +191,6 @@ export class TileGrid {
     }
 
     this.mesh.instanceMatrix.needsUpdate = true;
-    this.rimMesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     if (this.rimMesh.instanceColor) this.rimMesh.instanceColor.needsUpdate = true;
   }
@@ -264,6 +262,7 @@ export class TileGrid {
     }
   }
 
+  /** Returns whether any tile moved so the board can reposition its markers. */
   update(
     time: number,
     dt: number,
@@ -271,10 +270,12 @@ export class TileGrid {
     activeTurnBoost: number,
     ghostRow: number,
     ghostCol: number,
-  ): void {
+  ): boolean {
     this.lastTime = time;
-    const matElements = this.dummyMatrix.elements;
-    this.dummyMatrix.identity();
+    const transforms = this.mesh.instanceMatrix;
+    const colors = this.mesh.instanceColor!;
+    let moved = false;
+    let tinted = false;
 
     // Prune expired trampoline waves
     for (let i = this.waves.length - 1; i >= 0; i -= 1) {
@@ -328,11 +329,12 @@ export class TileGrid {
         cell.offsetY += cell.velocityY * dt;
 
         const yPos = cell.offsetY + waveY;
-        matElements[12] = cell.baseX;
-        matElements[13] = yPos;
-        matElements[14] = cell.baseZ;
-        this.mesh.setMatrixAt(cell.index, this.dummyMatrix);
-        this.rimMesh.setMatrixAt(cell.index, this.dummyMatrix);
+        // Only the Y translation changes. Compare at GPU precision, keeping physics in doubles.
+        const yIndex = cell.index * 16 + 13;
+        if (transforms.array[yIndex] !== Math.fround(yPos)) {
+          transforms.array[yIndex] = yPos;
+          moved = true;
+        }
 
         if (cell.markerGroup) {
           const lift = (cell.markerGroup.userData.lift as number | undefined) ?? 0.02;
@@ -405,17 +407,25 @@ export class TileGrid {
           this.scratchTileColor.setRGB(checker, checker, checker);
         }
         this.scratchTileColor.multiplyScalar(dimFactor);
-        this.mesh.setColorAt(cell.index, this.scratchTileColor);
+        const { r, g, b } = this.scratchTileColor;
+        if (colors.getX(cell.index) !== Math.fround(r) ||
+            colors.getY(cell.index) !== Math.fround(g) ||
+            colors.getZ(cell.index) !== Math.fround(b)) {
+          colors.setXYZ(cell.index, r, g, b);
+          tinted = true;
+        }
       }
     }
 
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.rimMesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    if (moved) transforms.needsUpdate = true;
+    if (tinted) colors.needsUpdate = true;
     if (this.rimMesh.instanceColor) this.rimMesh.instanceColor.needsUpdate = true;
+    return moved;
   }
 
   dispose(): void {
+    this.mesh.dispose();
+    this.rimMesh.dispose();
     this.tileMat.dispose();
     this.rimMat.dispose();
     releaseTileGeometries();

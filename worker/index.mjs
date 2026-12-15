@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { isValidPlayerId } from '../src/game/elo.mjs';
 import {
   BOARD_SIZE,
   QUICK_EMOTES,
@@ -9,6 +10,7 @@ import {
   setPlayerFleet,
   toClientView,
 } from '../src/game/engine.mjs';
+import { createD1ProfileStore } from './d1-store.mjs';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_MSG_BYTES = 64 * 1024;
@@ -93,7 +95,52 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/health') {
-      return jsonResponse({ ok: true, runtime: 'cloudflare-workers' });
+      return jsonResponse({ ok: true, runtime: 'cloudflare-workers', d1: Boolean(env.DB) });
+    }
+
+    if (url.pathname === '/api/profile/sync' && request.method === 'POST') {
+      if (!env.DB) return jsonResponse({ ok: false, reason: 'db-unconfigured' }, { status: 503 });
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, reason: 'invalid-json' }, { status: 400 });
+      }
+      const res = await createD1ProfileStore(env.DB).syncProfile(body);
+      return jsonResponse(res, { status: res.ok ? 200 : res.status });
+    }
+
+    if (url.pathname === '/api/profile/nickname' && request.method === 'POST') {
+      if (!env.DB) return jsonResponse({ ok: false, reason: 'db-unconfigured' }, { status: 503 });
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, reason: 'invalid-json' }, { status: 400 });
+      }
+      const res = await createD1ProfileStore(env.DB).claimNickname(body?.playerId, body?.nickname);
+      return jsonResponse(res, { status: res.ok ? 200 : res.status });
+    }
+
+    if (url.pathname === '/api/profile/link' && request.method === 'POST') {
+      if (!env.DB) return jsonResponse({ ok: false, reason: 'db-unconfigured' }, { status: 503 });
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, reason: 'invalid-json' }, { status: 400 });
+      }
+      const res = await createD1ProfileStore(env.DB).linkBySyncCode(body?.syncCode);
+      return jsonResponse(res, { status: res.ok ? 200 : res.status });
+    }
+
+    if (url.pathname === '/api/leaderboard' && request.method === 'GET') {
+      if (!env.DB) return jsonResponse({ ok: false, reason: 'db-unconfigured' }, { status: 503 });
+      const tab = url.searchParams.get('tab') === 'daily' ? 'daily' : 'elo';
+      const dateKey = url.searchParams.get('date') ?? '';
+      const playerId = url.searchParams.get('pid') ?? '';
+      const res = await createD1ProfileStore(env.DB).getLeaderboard({ tab, dateKey, playerId });
+      return jsonResponse(res, { status: res.ok ? 200 : res.status });
     }
 
     if (url.pathname === '/api/lan-info') {
@@ -187,6 +234,7 @@ export class PrismRoom extends DurableObject {
   broadcastState(room) {
     const count = this.connectedCount();
     const timer = getTurnTimerFields(room);
+    const names = Array.isArray(room.playerNames) ? room.playerNames : [null, null];
     for (const idx of [0, 1]) {
       const sock = this.playerSocket(idx);
       if (!sock) continue;
@@ -195,8 +243,45 @@ export class PrismRoom extends DurableObject {
         code: room.code,
         connectedCount: count,
         state: toClientView(room.match, idx),
+        opponentName: names[idx === 0 ? 1 : 0] ?? null,
         ...timer,
       });
+    }
+  }
+
+  async attachPlayerIdentity(room, slot, rawPid) {
+    if (!Array.isArray(room.playerIds)) room.playerIds = [null, null];
+    if (!Array.isArray(room.playerNames)) room.playerNames = [null, null];
+    if (!isValidPlayerId(rawPid)) return;
+    room.playerIds[slot] = rawPid;
+    if (this.env?.DB) {
+      try {
+        room.playerNames[slot] = await createD1ProfileStore(this.env.DB).getPlayerCallsign(rawPid);
+      } catch {
+        // Non-fatal: keep match playable even if D1 read fails
+      }
+    }
+  }
+
+  async settleMatchEloIfNeeded(room) {
+    if (room.eloRecorded || room.match?.phase !== 'finished' || room.match.winner === null) return;
+    if (!this.env?.DB) return;
+    const ids = Array.isArray(room.playerIds) ? room.playerIds : [null, null];
+    const winnerSlot = room.match.winner;
+    const loserSlot = winnerSlot === 0 ? 1 : 0;
+    const winnerPid = ids[winnerSlot];
+    const loserPid = ids[loserSlot];
+    if (!isValidPlayerId(winnerPid) || !isValidPlayerId(loserPid) || winnerPid === loserPid) return;
+    room.eloRecorded = true;
+    try {
+      const res = await createD1ProfileStore(this.env.DB).recordOnlineMatchElo(winnerPid, loserPid);
+      if (!res) return;
+      const winSock = this.playerSocket(winnerSlot);
+      const loseSock = this.playerSocket(loserSlot);
+      if (winSock) sendJson(winSock, { type: 'elo_updated', ...res.winner });
+      if (loseSock) sendJson(loseSock, { type: 'elo_updated', ...res.loser });
+    } catch {
+      // Non-fatal: do not disrupt endgame flow on D1 error
     }
   }
 
@@ -232,6 +317,9 @@ export class PrismRoom extends DurableObject {
       room = {
         code,
         tokens: [tok0, tok1],
+        playerIds: [null, null],
+        playerNames: [null, null],
+        eloRecorded: false,
         disconnectDeadlines: [now + RECONNECT_GRACE_MS, now + RECONNECT_GRACE_MS],
         rematch: [false, false],
         consecutiveTimeouts: [0, 0],
@@ -253,6 +341,9 @@ export class PrismRoom extends DurableObject {
       room = {
         code,
         tokens: [token, null],
+        playerIds: [null, null],
+        playerNames: [null, null],
+        eloRecorded: false,
         disconnectDeadlines: [null, null],
         rematch: [false, false],
         consecutiveTimeouts: [0, 0],
@@ -260,6 +351,7 @@ export class PrismRoom extends DurableObject {
         idleExpiresAt: Date.now() + IDLE_ROOM_TTL_MS,
         match: createMatchState({ mode: 'lan', overdriveEnabled, quickBattle: false }),
       };
+      await this.attachPlayerIdentity(room, 0, url.searchParams.get('pid'));
       await this.saveRoom(room);
       await this.scheduleNextDeadlineAlarm(room);
 
@@ -316,6 +408,7 @@ export class PrismRoom extends DurableObject {
       room.rematch = [false, false];
       if (!Array.isArray(room.consecutiveTimeouts)) room.consecutiveTimeouts = [0, 0];
       room.consecutiveTimeouts[openSlot] = 0;
+      await this.attachPlayerIdentity(room, openSlot, url.searchParams.get('pid'));
       this.touchIdleExpiry(room);
 
       this.ctx.acceptWebSocket(server, [`p${openSlot}`]);
@@ -357,6 +450,7 @@ export class PrismRoom extends DurableObject {
         }
       }
       room.disconnectDeadlines[slot] = null;
+      await this.attachPlayerIdentity(room, slot, url.searchParams.get('pid'));
       this.touchIdleExpiry(room);
 
       this.ctx.acceptWebSocket(server, [`p${slot}`]);
@@ -379,13 +473,7 @@ export class PrismRoom extends DurableObject {
       if (peer) {
         sendJson(peer, { type: 'peer_reconnected', code: room.code, connectedCount: count });
       }
-      sendJson(server, {
-        type: 'state',
-        code: room.code,
-        connectedCount: count,
-        state: toClientView(room.match, slot),
-        ...getTurnTimerFields(room),
-      });
+      this.broadcastState(room);
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -469,6 +557,10 @@ export class PrismRoom extends DurableObject {
           ...timer,
         });
       }
+      if (room.match.phase === 'finished') {
+        await this.settleMatchEloIfNeeded(room);
+        await this.saveRoom(room);
+      }
       return;
     }
 
@@ -515,6 +607,7 @@ export class PrismRoom extends DurableObject {
         room.rematch = [false, false];
         room.consecutiveTimeouts = [0, 0];
         room.turnDeadlineAt = null;
+        room.eloRecorded = false;
         room.match = createMatchState({
           mode: 'lan',
           overdriveEnabled: room.match.config.overdriveEnabled,
@@ -650,6 +743,7 @@ export class PrismRoom extends DurableObject {
               turnDurationMs: TURN_TIME_MS,
             });
           }
+          await this.settleMatchEloIfNeeded(room);
         } else {
           const defenderSlot = activeSlot === 0 ? 1 : 0;
           const coord = pickAutoShotCoord(room.match.players[defenderSlot].board);
@@ -672,6 +766,9 @@ export class PrismRoom extends DurableObject {
                 state: toClientView(room.match, idx),
                 ...timer,
               });
+            }
+            if (room.match.phase === 'finished') {
+              await this.settleMatchEloIfNeeded(room);
             }
           }
         }

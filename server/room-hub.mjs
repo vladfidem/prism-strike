@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
+import { isValidPlayerId } from '../src/game/elo.mjs';
 import {
   BOARD_SIZE,
   QUICK_EMOTES,
@@ -11,6 +12,7 @@ import {
   setPlayerFleet,
   toClientView,
 } from '../src/game/engine.mjs';
+import { createMemoryProfileStore } from '../worker/d1-store.mjs';
 import { buildLanOrigin } from './network.mjs';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -37,6 +39,33 @@ function sendJson(ws, payload) {
   }
 }
 
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += String(chunk);
+      if (raw.length > 64 * 1024) {
+        reject(new Error('body-too-large'));
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('invalid-json'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendHttpJson(res, status, data) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(data));
+}
+
 export function createLanHub(options = {}) {
   const heartbeatMs = options.heartbeatMs ?? 25000;
   const reconnectGraceMs = options.reconnectGraceMs ?? 25000;
@@ -47,7 +76,28 @@ export function createLanHub(options = {}) {
   const rooms = new Map();
   const metaBySocket = new WeakMap();
   const matchQueues = { classic: [], overdrive: [] };
+  const profileStore = createMemoryProfileStore();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+
+  const attachPlayerIdentity = async (room, slot, rawPid) => {
+    if (!isValidPlayerId(rawPid)) return;
+    room.playerIds[slot] = rawPid;
+    room.playerNames[slot] = await profileStore.getPlayerCallsign(rawPid);
+  };
+
+  const settleMatchEloIfNeeded = async (room) => {
+    if (room.eloRecorded || room.match.phase !== 'finished' || room.match.winner === null) return;
+    const winnerSlot = room.match.winner;
+    const loserSlot = winnerSlot === 0 ? 1 : 0;
+    const winnerPid = room.playerIds[winnerSlot];
+    const loserPid = room.playerIds[loserSlot];
+    if (!isValidPlayerId(winnerPid) || !isValidPlayerId(loserPid) || winnerPid === loserPid) return;
+    room.eloRecorded = true;
+    const res = await profileStore.recordOnlineMatchElo(winnerPid, loserPid);
+    if (!res) return;
+    sendJson(room.sockets[winnerSlot], { type: 'elo_updated', ...res.winner });
+    sendJson(room.sockets[loserSlot], { type: 'elo_updated', ...res.loser });
+  };
 
   const removeFromQueues = (ws) => {
     for (const key of ['classic', 'overdrive']) {
@@ -105,6 +155,7 @@ export function createLanHub(options = {}) {
             turnDurationMs: turnTimeMs,
           });
         });
+        void settleMatchEloIfNeeded(room);
         return;
       }
 
@@ -130,6 +181,9 @@ export function createLanHub(options = {}) {
           ...timer,
         });
       });
+      if (room.match.phase === 'finished') {
+        void settleMatchEloIfNeeded(room);
+      }
     }, turnTimeMs);
     if (typeof room.turnTimer.unref === 'function') {
       room.turnTimer.unref();
@@ -163,6 +217,7 @@ export function createLanHub(options = {}) {
         code: room.code,
         connectedCount,
         state: toClientView(room.match, idx),
+        opponentName: room.playerNames[idx === 0 ? 1 : 0] ?? null,
         ...timer,
       });
     });
@@ -248,7 +303,7 @@ export function createLanHub(options = {}) {
     heartbeatInterval.unref();
   }
 
-  const handleCreate = (ws, overdriveEnabled) => {
+  const handleCreate = (ws, overdriveEnabled, rawPid = null) => {
     leaveRoomImmediate(ws);
     const code = generateRoomCode(rooms);
     const token = generateSessionToken();
@@ -256,6 +311,9 @@ export function createLanHub(options = {}) {
       code,
       sockets: [ws, null],
       tokens: [token, null],
+      playerIds: [null, null],
+      playerNames: [null, null],
+      eloRecorded: false,
       disconnectTimers: [null, null],
       rematch: [false, false],
       consecutiveTimeouts: [0, 0],
@@ -266,6 +324,7 @@ export function createLanHub(options = {}) {
     };
     rooms.set(code, room);
     metaBySocket.set(ws, { code, playerIndex: 0 });
+    void attachPlayerIdentity(room, 0, rawPid);
     sendJson(ws, {
       type: 'room_created',
       code,
@@ -292,6 +351,9 @@ export function createLanHub(options = {}) {
         code,
         sockets: [null, null],
         tokens: [tok0, tok1],
+        playerIds: [null, null],
+        playerNames: [null, null],
+        eloRecorded: false,
         disconnectTimers: [null, null],
         rematch: [false, false],
         consecutiveTimeouts: [0, 0],
@@ -322,7 +384,7 @@ export function createLanHub(options = {}) {
     sendJson(ws, { type: 'queue_waiting', overdriveEnabled: Boolean(overdriveEnabled) });
   };
 
-  const handleJoin = (ws, rawCode) => {
+  const handleJoin = async (ws, rawCode, rawPid = null) => {
     leaveRoomImmediate(ws);
     const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
     const room = rooms.get(code);
@@ -353,6 +415,7 @@ export function createLanHub(options = {}) {
     room.rematch = [false, false];
     room.consecutiveTimeouts[openSlot] = 0;
     metaBySocket.set(ws, { code, playerIndex: openSlot });
+    await attachPlayerIdentity(room, openSlot, rawPid);
     if (room.match.phase === 'battle' && room.sockets[0] && room.sockets[1] && !room.turnTimer) {
       armTurnTimer(room);
     }
@@ -369,7 +432,7 @@ export function createLanHub(options = {}) {
     broadcastState(room);
   };
 
-  const handleResume = (ws, rawCode, rawToken) => {
+  const handleResume = async (ws, rawCode, rawToken, rawPid = null) => {
     leaveRoomImmediate(ws);
     const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
     const sessionToken = typeof rawToken === 'string' ? rawToken : '';
@@ -391,6 +454,7 @@ export function createLanHub(options = {}) {
     }
     room.sockets[slot] = ws;
     metaBySocket.set(ws, { code, playerIndex: slot });
+    await attachPlayerIdentity(room, slot, rawPid);
     if (room.match.phase === 'battle' && room.sockets[0] && room.sockets[1] && !room.turnTimer) {
       armTurnTimer(room);
     }
@@ -407,13 +471,7 @@ export function createLanHub(options = {}) {
     if (peer) {
       sendJson(peer, { type: 'peer_reconnected', code, connectedCount });
     }
-    sendJson(ws, {
-      type: 'state',
-      code: room.code,
-      connectedCount,
-      state: toClientView(room.match, slot),
-      ...getTurnTimerFields(room),
-    });
+    broadcastState(room);
   };
 
   wss.on('connection', (ws, req) => {
@@ -426,14 +484,15 @@ export function createLanHub(options = {}) {
     if (req?.url) {
       const params = new URL(req.url, 'http://localhost').searchParams;
       const action = params.get('action');
+      const pid = params.get('pid');
       if (action === 'create') {
-        handleCreate(ws, params.get('overdrive') === '1');
+        handleCreate(ws, params.get('overdrive') === '1', pid);
       } else if (action === 'quickmatch') {
         handleQuickmatch(ws, params.get('overdrive') === '1');
       } else if (action === 'join') {
-        handleJoin(ws, params.get('code') ?? '');
+        void handleJoin(ws, params.get('code') ?? '', pid);
       } else if (action === 'resume') {
-        handleResume(ws, params.get('code') ?? '', params.get('token') ?? '');
+        void handleResume(ws, params.get('code') ?? '', params.get('token') ?? '', pid);
       }
     }
 
@@ -536,6 +595,9 @@ export function createLanHub(options = {}) {
             ...timer,
           });
         });
+        if (room.match.phase === 'finished') {
+          void settleMatchEloIfNeeded(room);
+        }
         return;
       }
 
@@ -582,6 +644,7 @@ export function createLanHub(options = {}) {
         if (room.rematch[0] && room.rematch[1]) {
           room.rematch = [false, false];
           room.consecutiveTimeouts = [0, 0];
+          room.eloRecorded = false;
           clearTurnTimer(room);
           room.match = createMatchState({
             mode: 'lan',
@@ -617,9 +680,49 @@ export function createLanHub(options = {}) {
   const handleApiRequest = async (req, res, fallbackPort) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === '/api/health') {
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+      sendHttpJson(res, 200, { ok: true, rooms: rooms.size, d1: true });
+      return true;
+    }
+
+    if (url.pathname === '/api/profile/sync' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await profileStore.syncProfile(body);
+        sendHttpJson(res, result.ok ? 200 : result.status, result);
+      } catch {
+        sendHttpJson(res, 400, { ok: false, reason: 'invalid-json' });
+      }
+      return true;
+    }
+
+    if (url.pathname === '/api/profile/nickname' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await profileStore.claimNickname(body?.playerId, body?.nickname);
+        sendHttpJson(res, result.ok ? 200 : result.status, result);
+      } catch {
+        sendHttpJson(res, 400, { ok: false, reason: 'invalid-json' });
+      }
+      return true;
+    }
+
+    if (url.pathname === '/api/profile/link' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await profileStore.linkBySyncCode(body?.syncCode);
+        sendHttpJson(res, result.ok ? 200 : result.status, result);
+      } catch {
+        sendHttpJson(res, 400, { ok: false, reason: 'invalid-json' });
+      }
+      return true;
+    }
+
+    if (url.pathname === '/api/leaderboard' && req.method === 'GET') {
+      const tab = url.searchParams.get('tab') === 'daily' ? 'daily' : 'elo';
+      const dateKey = url.searchParams.get('date') ?? '';
+      const playerId = url.searchParams.get('pid') ?? '';
+      const result = await profileStore.getLeaderboard({ tab, dateKey, playerId });
+      sendHttpJson(res, result.ok ? 200 : result.status, result);
       return true;
     }
 

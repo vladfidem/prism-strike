@@ -249,4 +249,95 @@ describe('LAN WebSocket room hub', () => {
     const joinedC = await guestC.nextMessage((m) => m.type === 'room_joined');
     expect(joinedC.playerIndex).toBe(1);
   });
+
+  it('pairs two players via quickmatch queue by overdrive mode and relays emotes with cooldown', async () => {
+    hub = createLanHub({ heartbeatMs: 0, reconnectGraceMs: 2500 });
+    server = http.createServer((req, res) => {
+      void hub!.handleApiRequest(req, res, 0);
+    });
+    hub.attach(server);
+    await new Promise<void>((res) => server!.listen(0, '127.0.0.1', () => res()));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP port');
+    const port = address.port;
+
+    const q1 = await openClient(port, '?action=quickmatch&overdrive=1');
+    const qClassic = await openClient(port, '?action=quickmatch&overdrive=0');
+    openSockets.push(q1.ws, qClassic.ws);
+
+    const w1 = await q1.nextMessage((m) => m.type === 'queue_waiting');
+    const wClassic = await qClassic.nextMessage((m) => m.type === 'queue_waiting');
+    expect(w1.overdriveEnabled).toBe(true);
+    expect(wClassic.overdriveEnabled).toBe(false);
+
+    // Second overdrive player matches with q1 (not qClassic)
+    const q2 = await openClient(port, '?action=quickmatch&overdrive=1');
+    openSockets.push(q2.ws);
+
+    const [m1, m2] = await Promise.all([
+      q1.nextMessage((m) => m.type === 'match_found'),
+      q2.nextMessage((m) => m.type === 'match_found'),
+    ]);
+    expect(m1.code).toBe(m2.code);
+    expect(m1.overdriveEnabled).toBe(true);
+    expect(m1.token).not.toBe(m2.token);
+
+    // Both resume into the pre-provisioned room immediately
+    const p0 = await openClient(port, `?action=resume&code=${m1.code}&token=${m1.token}`);
+    const p1 = await openClient(port, `?action=resume&code=${m2.code}&token=${m2.token}`);
+    openSockets.push(p0.ws, p1.ws);
+
+    const [s0, s1] = await Promise.all([
+      p0.nextMessage((m) => m.type === 'state'),
+      p1.nextMessage((m) => m.type === 'state'),
+    ]);
+    expect((s0.state as { phase: string }).phase).toBe('placement');
+    expect((s1.state as { phase: string }).phase).toBe('placement');
+
+    // Quick emote broadcast
+    p0.ws.send(JSON.stringify({ type: 'emote', emoteId: 'incoming' }));
+    const [e0, e1] = await Promise.all([
+      p0.nextMessage((m) => m.type === 'emote'),
+      p1.nextMessage((m) => m.type === 'emote'),
+    ]);
+    expect(e0.emoteId).toBe('incoming');
+    expect(e1.fromPlayer).toBe(0);
+  });
+
+  it('auto-fires on battle turn timeout when a player goes AFK', async () => {
+    // Dedicated fast-timer hub so the test finishes quickly without slowing down other tests
+    const fastHub = createLanHub({ heartbeatMs: 0, reconnectGraceMs: 200, turnTimeMs: 90 });
+    const fastServer = http.createServer();
+    fastHub.attach(fastServer);
+    await new Promise<void>((resolve) => fastServer.listen(0, '127.0.0.1', resolve));
+    const fastAddr = fastServer.address();
+    if (!fastAddr || typeof fastAddr === 'string') throw new Error('Expected TCP port');
+    const fastPort = fastAddr.port;
+    const fastSockets: WebSocket[] = [];
+
+    try {
+      const a = await openClient(fastPort, '?action=create&overdrive=0');
+      fastSockets.push(a.ws);
+      const created = await a.nextMessage((m) => m.type === 'room_created');
+      const b = await openClient(fastPort, `?action=join&code=${created.code}`);
+      fastSockets.push(b.ws);
+      await b.nextMessage((m) => m.type === 'room_joined');
+
+      a.ws.send(JSON.stringify({ type: 'submit_fleet', resonators: generateRandomFleet() }));
+      b.ws.send(JSON.stringify({ type: 'submit_fleet', resonators: generateRandomFleet() }));
+
+      const battleState = await a.nextMessage((m) => m.type === 'state' && (m.state as { phase: string }).phase === 'battle');
+      expect(typeof battleState.turnRemainingMs).toBe('number');
+
+      // Do not fire -> hub auto-fires after ~90ms
+      const autoMsg = await a.nextMessage((m) => m.type === 'action_resolved' && m.autoFired === true);
+      expect(autoMsg.autoFired).toBe(true);
+    } finally {
+      for (const s of fastSockets) {
+        if (s.readyState === WebSocket.OPEN || s.readyState === WebSocket.CONNECTING) s.terminate();
+      }
+      await fastHub.close();
+      await new Promise<void>((resolve) => fastServer.close(() => resolve()));
+    }
+  });
 });

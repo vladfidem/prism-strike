@@ -1,6 +1,7 @@
 import type { BotDifficulty } from '../game/ai';
 import {
   OVERDRIVE_MAX,
+  QUICK_EMOTES,
   RESONATOR_CATALOG,
   type FleetStatusEntry,
   type ResonatorType,
@@ -36,6 +37,21 @@ function cameraViewIconSvg(topdown: boolean): string {
   }
   // Angled 3D isometric plane icon
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 3.5 21 8.5 12 13.5 3 8.5 12 3.5"/><polyline points="3 13.5 12 18.5 21 13.5"/></svg>`;
+}
+
+function emoteIconSvg(): string {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
+}
+
+export function formatTurnTimer(secondsLeft: number): string {
+  return `${Math.max(0, Math.ceil(secondsLeft))}s`;
+}
+
+export function formatMatchmakingElapsed(elapsedSec: number): string {
+  const safe = Math.max(0, Math.floor(elapsedSec));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 function renderFleetPips(status: FleetStatusEntry[]): string {
@@ -319,8 +335,12 @@ export function renderLanSetupBody(snap: HudSnapshot, t: Dictionary): string {
   return `
     <p class="brand-tagline">${escapeHtml(t.openOnWifiHint)}</p>
     ${snap.lanError ? `<div class="error-banner" role="alert">${escapeHtml(snap.lanError)}</div>` : ''}
-    <button type="button" class="btn btn--primary" data-action="lan-create" ${snap.lanBusy ? 'disabled' : ''}>
-      ${escapeHtml(t.createRoom)}
+    <button type="button" class="btn btn--primary btn--quickmatch" data-action="quick-match" ${snap.lanBusy ? 'disabled' : ''}>
+      <span class="quickmatch-btn__title">
+        <span class="radar-dot" aria-hidden="true"></span>
+        ${escapeHtml(t.quickMatchAction)}
+      </span>
+      <span class="quickmatch-btn__hint">${escapeHtml(t.quickMatchHint)}</span>
     </button>
     <label class="toggle-row">
       <input type="checkbox" data-toggle="overdrive" ${snap.overdriveEnabled ? 'checked' : ''} />
@@ -329,6 +349,10 @@ export function renderLanSetupBody(snap: HudSnapshot, t: Dictionary): string {
         <span class="toggle-row__hint">${escapeHtml(t.overdriveHint)}</span>
       </span>
     </label>
+    <div class="section-divider"><span>${escapeHtml(t.privateRoomDivider)}</span></div>
+    <button type="button" class="btn" data-action="lan-create" ${snap.lanBusy ? 'disabled' : ''}>
+      ${escapeHtml(t.createRoom)}
+    </button>
     <form class="lan-form-row" data-form="lan-join">
       <input
         id="lan-code-input"
@@ -346,6 +370,34 @@ export function renderLanSetupBody(snap: HudSnapshot, t: Dictionary): string {
       </button>
     </form>
     <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>
+  `;
+}
+
+export function renderLanMatchmakingBody(snap: HudSnapshot, t: Dictionary): string {
+  return `
+    <div class="matchmaking-card">
+      <div class="radar-spinner" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <h2 class="matchmaking-title">${escapeHtml(t.matchmakingTitle)}</h2>
+      <div class="matchmaking-meta">
+        <span class="matchmaking-timer" data-queue-timer>${escapeHtml(formatMatchmakingElapsed(snap.matchmakingElapsedSec))}</span>
+        ${snap.overdriveEnabled ? `<span class="room-chip">${escapeHtml(t.overdriveLabel)}</span>` : ''}
+      </div>
+      <p class="brand-tagline">${escapeHtml(snap.matchmakingSlow ? t.matchmakingSlowHint : t.matchmakingHint)}</p>
+      <div class="card-actions">
+        ${
+          snap.matchmakingSlow
+            ? `<button type="button" class="btn btn--primary" data-action="matchmaking-bot">
+                ${escapeHtml(t.matchmakingPlayBot)}
+              </button>`
+            : ''
+        }
+        <button type="button" class="btn" data-action="cancel-quick-match">
+          ${escapeHtml(t.matchmakingCancel)}
+        </button>
+      </div>
+    </div>
   `;
 }
 
@@ -505,16 +557,33 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
           : t.defeatTitle;
     const stats = snap.mode === 'hotseat' && view.winner !== view.viewerIndex ? view.enemy.stats : view.self.stats;
     const accuracy = stats.shots > 0 ? Math.round((stats.hits / stats.shots) * 100) : 0;
+    const forfeitText =
+      snap.forfeitOutcome === 'won'
+        ? t.victoryForfeitHint
+        : snap.forfeitOutcome === 'lost'
+          ? t.defeatForfeitHint
+          : null;
+    const endgameEmotesHtml =
+      snap.mode === 'lan'
+        ? `<div class="emote-row emote-row--endgame">
+            ${QUICK_EMOTES.map(
+              (id) =>
+                `<button type="button" class="emote-pill" data-emote="${id}" ${snap.emoteCooldownActive ? 'disabled' : ''}>${escapeHtml(t.emoteLabels[id])}</button>`,
+            ).join('')}
+          </div>`
+        : '';
     overlayHtml = `
       <div class="curtain-overlay curtain-overlay--endgame hud-interactive">
         <div class="curtain-card">
           <h2>${escapeHtml(heading)}</h2>
+          ${forfeitText ? `<p class="forfeit-note">${escapeHtml(forfeitText)}</p>` : ''}
           <div class="stats-grid">
             <div class="stat-box"><strong>${stats.shots}</strong><span>${escapeHtml(t.statShots)}</span></div>
             <div class="stat-box"><strong>${accuracy}%</strong><span>${escapeHtml(t.statAccuracy)}</span></div>
             <div class="stat-box"><strong>${stats.maxCombo}×</strong><span>${escapeHtml(t.statMaxCombo)}</span></div>
             <div class="stat-box"><strong>${stats.shattered}</strong><span>${escapeHtml(t.statShattered)}</span></div>
           </div>
+          ${endgameEmotesHtml}
           ${snap.waitingRematch ? `<p class="waiting-note">${escapeHtml(t.waitingRematch)}</p>` : ''}
           <div class="card-actions">
             <button type="button" class="btn btn--primary" data-action="rematch" ${snap.waitingRematch ? 'disabled' : ''}>
@@ -561,7 +630,15 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
           : '<div></div>'
       }
       <div class="turn-pill-stack">
-        <div class="turn-pill ${snap.isEnemyTurnTone ? 'turn-pill--enemy' : ''}">${escapeHtml(snap.turnText)}</div>
+        <div class="turn-pill ${snap.isEnemyTurnTone ? 'turn-pill--enemy' : ''}">
+          <span>${escapeHtml(snap.turnText)}</span>
+          ${
+            snap.mode === 'lan' && snap.screen === 'battle'
+              ? `<span class="turn-timer ${snap.turnSecondsLeft === null ? 'is-hidden' : ''} ${snap.turnSecondsLeft !== null && snap.turnSecondsLeft <= 8 ? 'is-urgent' : ''}" data-turn-timer>${snap.turnSecondsLeft !== null ? escapeHtml(formatTurnTimer(snap.turnSecondsLeft)) : ''}</span>`
+              : ''
+          }
+        </div>
+        ${snap.turnNotice ? `<div class="turn-notice-chip">${escapeHtml(snap.turnNotice)}</div>` : ''}
         ${combo >= 2 && isMyTurn ? `<div class="combo-chip">${escapeHtml(t.popupChain(combo))}</div>` : ''}
         ${snap.ghostActive ? `<div class="ghost-chip">${escapeHtml(t.ghostLock)}</div>` : ''}
         ${snap.reconnecting ? `<div class="reconnect-chip">${escapeHtml(t.reconnectingNotice)}</div>` : ''}
@@ -637,8 +714,43 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
             </section>`
           : '<div></div>'
       }
+      ${
+        snap.mode === 'lan' && snap.screen === 'battle'
+          ? `<div class="emote-anchor hud-interactive">
+              ${
+                snap.emotePopoverOpen
+                  ? `<div class="emote-popover" role="menu" aria-label="${escapeHtml(t.emotesLabel)}">
+                      ${QUICK_EMOTES.map(
+                        (id) =>
+                          `<button type="button" class="emote-pill" data-emote="${id}" ${snap.emoteCooldownActive ? 'disabled' : ''}>${escapeHtml(t.emoteLabels[id])}</button>`,
+                      ).join('')}
+                    </div>`
+                  : ''
+              }
+              <button
+                type="button"
+                class="icon-btn emote-toggle-btn ${snap.emotePopoverOpen ? 'is-open' : ''}"
+                data-action="toggle-emotes"
+                aria-expanded="${snap.emotePopoverOpen ? 'true' : 'false'}"
+                aria-label="${escapeHtml(t.emotesLabel)}"
+                title="${escapeHtml(t.emotesLabel)}"
+              >
+                ${emoteIconSvg()}
+                <span class="emote-toggle-btn__label">${escapeHtml(t.emotesLabel)}</span>
+              </button>
+            </div>`
+          : ''
+      }
       ${snap.screen === 'battle' ? renderZoomControls(snap.zoom, t, 'zoom-bar--desktop') : ''}
     </footer>
+    ${
+      snap.activeEmote
+        ? `<div class="emote-toast emote-toast--${snap.activeEmote.side}" data-emote-key="${snap.activeEmote.key}" role="status" aria-live="polite">
+            <span class="emote-toast__sender">${escapeHtml(snap.activeEmote.side === 'self' ? snap.selfLabel : snap.enemyLabel)}</span>
+            <span class="emote-toast__text">${escapeHtml(snap.activeEmote.text)}</span>
+          </div>`
+        : ''
+    }
     ${overlayHtml}
     ${renderLeaveConfirmModal(snap, t)}
   `;

@@ -82,6 +82,14 @@ function makeBattleSnapshot(zoom = 1.0): HudSnapshot {
     waitingRematch: false,
     peerDisconnected: false,
     peerLeftOpenRoom: false,
+    matchmakingElapsedSec: 0,
+    matchmakingSlow: false,
+    turnSecondsLeft: null,
+    turnNotice: null,
+    forfeitOutcome: null,
+    emotePopoverOpen: false,
+    emoteCooldownActive: false,
+    activeEmote: null,
   };
 }
 

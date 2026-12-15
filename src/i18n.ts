@@ -1,4 +1,5 @@
 import type { BotDifficulty } from './game/ai';
+import type { QuickEmoteId } from './game/engine.mjs';
 
 export type Locale = 'uk' | 'en';
 
@@ -21,6 +22,15 @@ export interface Dictionary {
   quickBattleHint: string;
   createRoom: string;
   joinRoom: string;
+  quickMatchAction: string;
+  quickMatchHint: string;
+  privateRoomDivider: string;
+  matchmakingTitle: string;
+  matchmakingHint: string;
+  matchmakingSlowHint: string;
+  matchmakingPlayBot: string;
+  matchmakingCancel: string;
+  matchFoundNotice: string;
   roomCodePlaceholder: string;
   joinAction: string;
   backAction: string;
@@ -129,6 +139,11 @@ export interface Dictionary {
   popupVoid: string;
   popupScan: (label: string) => string;
   popupRicochet: string;
+  turnAutoFireNotice: string;
+  victoryForfeitHint: string;
+  defeatForfeitHint: string;
+  emotesLabel: string;
+  emoteLabels: Record<QuickEmoteId, string>;
   resonatorRole: Record<'titan' | 'prism' | 'pulse' | 'spark', string>;
 }
 
@@ -142,7 +157,7 @@ const UK: Dictionary = {
   modeHotseat: 'На одному екрані',
   modeHotseatHint: 'Класична дуель для двох на одному пристрої із завісами приватності.',
   modeLan: 'Онлайн-арена',
-  modeLanHint: 'Приватна кімната з 4-літерним кодом, QR-інвайтом і живим прицілом з будь-якої мережі.',
+  modeLanHint: 'Швидкий пошук суперника або приватна кімната за кодом і QR.',
   botDifficultyLabel: 'Рівень бота',
   botDifficultyName: {
     cadet: 'Кадет',
@@ -160,6 +175,15 @@ const UK: Dictionary = {
   quickBattleHint: 'У грі на одному екрані приховує цілі власні модулі, щоб битися без пауз.',
   createRoom: 'Створити кімнату',
   joinRoom: 'Приєднатися за кодом',
+  quickMatchAction: 'Швидкий матч',
+  quickMatchHint: 'Автопошук випадкового суперника онлайн',
+  privateRoomDivider: 'або приватна кімната',
+  matchmakingTitle: 'Пошук суперника…',
+  matchmakingHint: 'З’єднуємо з онлайн-чергою. Щойно знайдеться суперник, дуель почнеться миттєво.',
+  matchmakingSlowHint: 'Зараз у черзі тихо. Можеш зачекати або зіграти проти бота-Оператора!',
+  matchmakingPlayBot: 'Зіграти з ботом',
+  matchmakingCancel: 'Скасувати пошук',
+  matchFoundNotice: 'Суперника знайдено!',
   roomCodePlaceholder: 'Наприклад, K7XM',
   joinAction: 'Увійти',
   backAction: 'Назад',
@@ -273,6 +297,16 @@ const UK: Dictionary = {
   popupVoid: 'ПРОМАХ',
   popupScan: (label) => `СКАН ${label}`,
   popupRicochet: 'РИКОШЕТ!',
+  turnAutoFireNotice: 'Час ходу вийшов — автопостріл!',
+  victoryForfeitHint: 'Перемога через неактивність суперника (AFK).',
+  defeatForfeitHint: 'Технічна поразка: 2 пропущені ходи поспіль.',
+  emotesLabel: 'Реакції',
+  emoteLabels: {
+    gg: 'GG',
+    nice: 'Влучно!',
+    incoming: 'Тримайся!',
+    rematch: 'Реванш?',
+  },
   resonatorRole: {
     titan: 'Реактор',
     prism: 'Лазерне реле',
@@ -290,7 +324,7 @@ const EN: Dictionary = {
   modeHotseat: 'Local Hotseat',
   modeHotseatHint: 'Two players on one device with privacy transitions.',
   modeLan: 'Online Arena',
-  modeLanHint: 'Private room with a 4-letter code, QR invite, and live ghost reticle from any network.',
+  modeLanHint: 'Quick online matchmaking or a private room with code and QR.',
   botDifficultyLabel: 'Bot level',
   botDifficultyName: {
     cadet: 'Cadet',
@@ -308,6 +342,15 @@ const EN: Dictionary = {
   quickBattleHint: 'Masks intact own resonators in Hotseat for instant turns.',
   createRoom: 'Create room',
   joinRoom: 'Join with code',
+  quickMatchAction: 'Quick Match',
+  quickMatchHint: 'Auto-match with a random online opponent',
+  privateRoomDivider: 'or private room',
+  matchmakingTitle: 'Searching for opponent…',
+  matchmakingHint: 'Connected to the online queue. Your duel will start as soon as a match is found.',
+  matchmakingSlowHint: 'The queue is quiet right now. Keep waiting or jump into a match vs Operator bot!',
+  matchmakingPlayBot: 'Play vs Bot',
+  matchmakingCancel: 'Cancel search',
+  matchFoundNotice: 'Opponent found!',
   roomCodePlaceholder: 'e.g. K7XM',
   joinAction: 'Join',
   backAction: 'Back',
@@ -421,6 +464,16 @@ const EN: Dictionary = {
   popupVoid: 'VOID',
   popupScan: (label) => `SCAN ${label}`,
   popupRicochet: 'RICOCHET!',
+  turnAutoFireNotice: 'Turn timed out — auto-fire!',
+  victoryForfeitHint: 'Victory by opponent inactivity (AFK).',
+  defeatForfeitHint: 'Forfeit: 2 consecutive missed turns.',
+  emotesLabel: 'Signals',
+  emoteLabels: {
+    gg: 'GG',
+    nice: 'Nice shot!',
+    incoming: 'Incoming!',
+    rematch: 'Rematch?',
+  },
   resonatorRole: {
     titan: 'Core reactor',
     prism: 'Optical relay',

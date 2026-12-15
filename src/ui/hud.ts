@@ -241,6 +241,7 @@ export class HudView {
   }
 
   render(snap: HudSnapshot): void {
+    if (this.root.dataset.quality !== snap.qualityPreset) this.root.dataset.quality = snap.qualityPreset;
     const t = DICTIONARIES[snap.locale];
 
     // Preserve active input caret when minor flags update

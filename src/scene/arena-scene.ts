@@ -23,10 +23,12 @@ import {
   type TurnFocusSide,
 } from './camera-rig';
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
+import { releaseSceneResources } from './context-resources';
 import { DragCarrier } from './drag-carrier';
 import { setNeonTubeViewportHeight } from './neon-tube';
 import { setResonatorThemeColors } from './resonator-meshes';
-import { PerfMonitor } from './perf-monitor';
+import { FramePacer } from './frame-pacer';
+import { PerfMonitor, type PerfMetricsInput } from './perf-monitor';
 import { createPostFxRig, type PostFxRig } from './post-fx';
 import {
   loadQualityPreset,
@@ -39,7 +41,7 @@ import { ResolutionGovernor } from './resolution-governor';
 import { TILE_STEP, orientationToYaw } from './resonator-meshes';
 import { warmArenaShaders } from './shader-warmup';
 import { PlacementTray } from './placement-tray';
-import { prewarmScanBadgeTextures, reuploadScanBadgeTextures } from './textures';
+import { getCachedScanBadgeTextures, prewarmScanBadgeTextures, reuploadScanBadgeTextures } from './textures';
 import { ArenaVfx, type PopupTone } from './vfx';
 
 export type { CameraFocusMode, CameraViewMode, TurnFocusSide };
@@ -84,6 +86,7 @@ export class ArenaScene {
   private readonly dragCarrier: DragCarrier;
   private readonly vfx: ArenaVfx;
   private readonly perfMonitor: PerfMonitor;
+  private readonly pacer = new FramePacer();
   private readonly governor: ResolutionGovernor;
   private readonly gyroFilter = new GyroParallaxFilter();
   private readonly scratchBufferSize = new THREE.Vector2();
@@ -199,8 +202,8 @@ export class ArenaScene {
       antialias: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(this.currentDpr);
-    this.renderer.setSize(this.width, this.height);
+    // CSS sizes the canvas. Set all drawing-buffer dimensions together to avoid two reallocations.
+    this.renderer.setDrawingBufferSize(this.width, this.height, this.currentDpr);
     setNeonTubeViewportHeight(this.height * this.currentDpr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
@@ -279,6 +282,8 @@ export class ArenaScene {
       this.resizeObserver = null;
     }
 
+    window.addEventListener('pointerdown', this.wake, true);
+    window.addEventListener('keydown', this.wake, true);
     window.addEventListener('pointermove', this.handlePointerMoveBound);
     window.addEventListener('pointerup', this.handlePointerUpBound);
     window.addEventListener('pointercancel', this.handlePointerCancelBound);
@@ -297,8 +302,20 @@ export class ArenaScene {
       }
     });
 
-    this.lastTime = performance.now();
-    this.rafId = requestAnimationFrame(this.tick);
+    this.resumeRendering();
+  }
+
+  private readonly wake = (): void => {
+    this.pacer.wake(performance.now());
+  };
+
+  private resumeRendering(): void {
+    if (this.disposed || this.contextLost || this.renderPaused || document.hidden) return;
+    this.governor.notifyResize();
+    this.perfMonitor.reset();
+    this.wake();
+    this.lastTime = 0;
+    if (this.rafId === 0) this.rafId = requestAnimationFrame(this.tick);
   }
 
   private scheduleTimer(fn: () => void, ms: number): void {
@@ -332,6 +349,7 @@ export class ArenaScene {
   }
 
   setFocusMode(mode: CameraFocusMode): void {
+    this.wake();
     this.focusMode = mode;
     if (mode !== 'placement') {
       this.cancelPlacementDrag();
@@ -346,6 +364,7 @@ export class ArenaScene {
   }
 
   setTurnFocus(side: TurnFocusSide): void {
+    this.wake();
     this.cameraRig.setTurnFocus(side);
   }
 
@@ -384,12 +403,14 @@ export class ArenaScene {
   }
 
   setCameraViewMode(mode: CameraViewMode): CameraViewMode {
+    this.wake();
     this.cameraRig.setViewMode(mode);
     saveCameraViewMode(mode);
     return mode;
   }
 
   toggleCameraViewMode(): CameraViewMode {
+    this.wake();
     const next = this.cameraRig.toggleViewMode();
     saveCameraViewMode(next);
     return next;
@@ -401,8 +422,11 @@ export class ArenaScene {
 
   setQualityPreset(preset: QualityPreset): void {
     if (preset === this.qualityPreset) return;
+    this.wake();
+    this.perfMonitor.reset();
     this.qualityPreset = preset;
     saveQualityPreset(preset);
+    if (this.contextLost) return; // The restore handler applies the latest preset.
     this.lastNativeDpr = window.devicePixelRatio || 1;
     this.qualityProfile = resolveQualityProfile(preset, {
       viewportWidth: this.width,
@@ -416,8 +440,7 @@ export class ArenaScene {
       enabled: this.qualityProfile.adaptive,
     });
     this.currentDpr = pr;
-    this.renderer.setPixelRatio(pr);
-    this.renderer.setSize(this.width, this.height);
+    this.renderer.setDrawingBufferSize(this.width, this.height, pr);
     setNeonTubeViewportHeight(this.height * pr);
     this.vfx.setMaxShards(this.qualityProfile.maxShards);
     this.environment.applyQuality(this.renderer, this.qualityProfile);
@@ -452,12 +475,8 @@ export class ArenaScene {
       this.pauseFramesRemaining = 0;
       if (this.renderPaused) {
         this.renderPaused = false;
-        this.governor.notifyResize();
         this.onResize();
-        this.lastTime = performance.now();
-        if (!this.disposed && !this.contextLost && this.rafId === 0) {
-          this.rafId = requestAnimationFrame(this.tick);
-        }
+        this.resumeRendering();
       }
       return;
     }
@@ -480,6 +499,7 @@ export class ArenaScene {
   }
 
   flashVictory(): void {
+    this.wake();
     if (!this.reducedMotion) {
       this.postFx.flashScreen(0.32);
       this.cameraRig.addShake(0.42);
@@ -552,6 +572,7 @@ export class ArenaScene {
     isSelfTurn: boolean;
     immediate?: boolean;
   }): void {
+    this.wake();
     const imm = Boolean(params.immediate);
     this.selfBoard.setPlacementPreview(null);
     this.selfBoard.syncResonators(
@@ -634,6 +655,7 @@ export class ArenaScene {
   }
 
   setOpponentGhostCursor(coord: GridCoord | null, size = 1): void {
+    this.wake();
     this.selfBoard.setGhostCursor(coord, size);
   }
 
@@ -961,6 +983,7 @@ export class ArenaScene {
   }
 
   private onPointerMove(e: PointerEvent): void {
+    this.wake();
     this.lastPointerClient = { x: e.clientX, y: e.clientY };
     if (this.activePointers.has(e.pointerId)) {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1105,6 +1128,7 @@ export class ArenaScene {
   }
 
   private onPointerUp(e: PointerEvent): void {
+    this.wake();
     if (this.activePointers.has(e.pointerId)) {
       this.activePointers.delete(e.pointerId);
       if (this.isPinching) {
@@ -1189,6 +1213,7 @@ export class ArenaScene {
   }
 
   private onWheel(e: WheelEvent): void {
+    this.wake();
     if (!this.cameraRig.canZoom()) return;
     e.preventDefault();
     const step = e.deltaY < 0 ? 0.08 : -0.08;
@@ -1214,6 +1239,7 @@ export class ArenaScene {
     if (e.gamma === null || e.beta === null) return;
     const filtered = this.gyroFilter.update(e.gamma, e.beta);
     if (filtered.changed) {
+      this.wake();
       this.cameraRig.setParallaxTarget(filtered.nx, filtered.ny);
     }
   }
@@ -1232,19 +1258,20 @@ export class ArenaScene {
 
   private applyRenderBufferSize(w: number, h: number, pr: number): void {
     this.currentDpr = pr;
-    this.renderer.setPixelRatio(pr);
-    this.renderer.setSize(w, h);
+    this.renderer.setDrawingBufferSize(w, h, pr);
     setNeonTubeViewportHeight(h * pr);
     this.postFx.resize(w, h, pr);
   }
 
   private onResize(): void {
     this.syncVisualViewportVars();
+    if (this.contextLost) return;
     const { w, h } = this.measureContainer();
     const nativeDpr = window.devicePixelRatio || 1;
     const sizeChanged = w !== this.width || h !== this.height;
     const nativeDprChanged = nativeDpr !== this.lastNativeDpr;
     if (!sizeChanged && !nativeDprChanged) return;
+    this.wake();
 
     if (!this.cameraRig.setViewport(w, h)) return;
     this.width = w;
@@ -1280,10 +1307,6 @@ export class ArenaScene {
       window.clearTimeout(this.resizeDebounceTimer);
       this.resizeDebounceTimer = null;
     }
-    if (this.pauseDelayTimer !== null) {
-      window.clearTimeout(this.pauseDelayTimer);
-      this.pauseDelayTimer = null;
-    }
 
     if (!sizeChanged) {
       this.applyRenderBufferSize(this.width, this.height, this.governor.getCurrentDpr());
@@ -1302,16 +1325,14 @@ export class ArenaScene {
   }
 
   private onVisibilityOrPageShow(): void {
-    if (document.visibilityState === 'visible') {
-      this.governor.notifyResize();
-      this.onResize();
-      this.lastTime = performance.now();
-      if (!this.contextLost && !this.renderPaused && this.rafId === 0) {
-        this.rafId = requestAnimationFrame(this.tick);
-      }
-    } else {
-      this.governor.notifyResize();
+    if (document.hidden) {
+      if (this.rafId !== 0) cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+      this.governor.update(0, 0, true);
+      return;
     }
+    this.onResize();
+    this.resumeRendering();
   }
 
   private onContextLost(e: Event): void {
@@ -1321,6 +1342,9 @@ export class ArenaScene {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
+    this.postFx.dispose();
+    this.environment.releaseEnvMap();
+    releaseSceneResources(this.scene, [...getCachedScanBadgeTextures(), ...this.vfx.getPooledGeometries()]);
   }
 
   private onContextRestored(): void {
@@ -1341,9 +1365,10 @@ export class ArenaScene {
       enabled: this.qualityProfile.adaptive,
     });
     this.currentDpr = pr;
+    this.vfx.setMaxShards(this.qualityProfile.maxShards);
+    this.environment.applyQuality(this.renderer, this.qualityProfile);
     this.environment.rebuildEnvMap(this.renderer);
     reuploadScanBadgeTextures(this.renderer);
-    this.postFx.dispose();
     this.postFx = createPostFxRig(
       this.renderer,
       this.scene,
@@ -1359,39 +1384,54 @@ export class ArenaScene {
     this.camera.updateProjectionMatrix();
     this.layoutBoards(false);
     void warmArenaShaders(this.renderer, this.scene, this.camera, () => this.disposed || this.contextLost);
-    this.lastTime = performance.now();
-    if (!this.renderPaused && this.rafId === 0) {
-      this.rafId = requestAnimationFrame(this.tick);
-    }
+    this.resumeRendering();
   }
 
+  private readonly readPerfMetrics = (): PerfMetricsInput => {
+    this.renderer.getDrawingBufferSize(this.scratchBufferSize);
+    return {
+      dpr: this.currentDpr,
+      bufWidth: this.scratchBufferSize.x,
+      bufHeight: this.scratchBufferSize.y,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      governorLabel: this.governor.getStatusLabel(),
+      msaaSamples: this.postFx.msaaSamples,
+      preset: this.qualityPreset,
+      idle: this.pacer.isIdle(),
+    };
+  };
+
   private tick = (now: number): void => {
-    if (this.contextLost || this.disposed || this.renderPaused) {
+    if (this.contextLost || this.disposed || this.renderPaused || document.hidden) {
       this.rafId = 0;
       return;
     }
-    const pauseAfterFrame = this.renderPauseRequested && this.pauseFramesRemaining > 0;
-    if (pauseAfterFrame) {
-      this.pauseFramesRemaining -= 1;
-    }
-    if (pauseAfterFrame && this.pauseFramesRemaining <= 0) {
+    const flush = this.renderPauseRequested && this.pauseFramesRemaining > 0;
+    if (flush) {
+      this.pauseFramesRemaining = 0;
       this.renderPaused = true;
       this.rafId = 0;
     } else {
       this.rafId = requestAnimationFrame(this.tick);
     }
-    const rawDtMs = now - this.lastTime;
+
+    if (this.perfMonitor.enabled) this.perfMonitor.recordRefresh(now);
+    const wasIdle = this.pacer.isIdle();
+    const target = this.qualityProfile.adaptive ? this.qualityProfile.targetFpsCap : null;
+    const busy = this.dragCarrier.isDragging() || this.dragCarrier.isReturning() || this.isPinching ||
+      this.isPanning || this.vfx.hasActiveEffects() || this.renderPauseRequested;
+    if (!flush && !this.pacer.shouldRender(now, target, busy)) return;
+
+    // Measure and advance time only on draws. Keep intentional idle intervals out of the 30 Hz OS probe.
+    const idle = this.pacer.isIdle();
+    const rawDtMs = this.lastTime === 0 ? 0 : now - this.lastTime;
     const realDt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
     this.lastTime = now;
+    if (wasIdle !== idle) this.perfMonitor.reset();
 
-    if (rawDtMs > 0) {
-      this.perfMonitor.recordSample(rawDtMs);
-      const effectiveTargetHz = Math.min(
-        this.perfMonitor.getEstimatedRefreshHz(),
-        this.qualityProfile.targetFpsCap,
-      );
-      const displayIntervalMs = 1000 / Math.max(30, effectiveTargetHz);
-      const nextDpr = this.governor.update(rawDtMs, displayIntervalMs, document.hidden);
+    if (target !== null && !idle && !wasIdle && rawDtMs > 0 && !flush) {
+      const nextDpr = this.governor.update(rawDtMs, 1000 / target);
       if (nextDpr !== null && nextDpr !== this.currentDpr) {
         this.applyRenderBufferSize(this.width, this.height, nextDpr);
       }
@@ -1433,17 +1473,8 @@ export class ArenaScene {
     }
     this.postFx.render();
 
-    if (this.perfMonitor.enabled && rawDtMs > 0) {
-      this.renderer.getDrawingBufferSize(this.scratchBufferSize);
-      this.perfMonitor.paintIfDue(
-        now,
-        this.currentDpr,
-        this.scratchBufferSize.x,
-        this.scratchBufferSize.y,
-        this.renderer.info.render.calls,
-        this.renderer.info.render.triangles,
-        this.governor.getStatusLabel(),
-      );
+    if (this.perfMonitor.enabled && rawDtMs > 0 && wasIdle === idle) {
+      this.perfMonitor.recordFrame(now, rawDtMs, this.readPerfMetrics);
     }
   };
 
@@ -1472,6 +1503,8 @@ export class ArenaScene {
     document.removeEventListener('visibilitychange', this.handleVisibilityBound);
     window.visualViewport?.removeEventListener('resize', this.handleResizeBound);
     window.visualViewport?.removeEventListener('scroll', this.handleResizeBound);
+    window.removeEventListener('pointerdown', this.wake, true);
+    window.removeEventListener('keydown', this.wake, true);
     window.removeEventListener('pointermove', this.handlePointerMoveBound);
     window.removeEventListener('pointerup', this.handlePointerUpBound);
     window.removeEventListener('pointercancel', this.handlePointerCancelBound);

@@ -66,7 +66,7 @@ Landing **3 hits** charges **OVERDRIVE** (optional toggle in Lobby):
 ## Technical Highlights
 
 - **HDR 2.5D Rendering Pipeline:** Hardware-MSAA `HalfFloat` render target, DPR-independent 5-level dual-filter Karis bloom, ACES Filmic tone mapping, analytical SDF neon tile rims, pixel-clamped cylindrical perimeter tubes, and a soft-fading cosmic horizon grid around active boards.
-- **Adaptive Performance:** `Auto` / `High` / `Medium` quality presets with a hysteresis DPR governor (up to native 3× Retina on mobile), async shader pre-warming, instanced tile/marker meshes, and a `?perf=1` live telemetry overlay.
+- **Adaptive performance** — `Auto` targets 60 FPS during play and 30 FPS after three seconds without interaction or active effects. It starts at up to 1.5× pixel density on desktop and 2× on mobile, then adjusts the 3D resolution to fit the frame budget. It keeps HDR and bloom, requests 2× MSAA and uses gradients behind the HUD. `High` and `Medium` keep fixed quality and follow the browser's frame rate. Rendering stops in hidden tabs.
 - **Resilient Browser Support:** Graceful localized **WebGL unavailable** fallback screen (with troubleshooting hints), `webglcontextlost` recovery, `ResizeObserver` + `visualViewport` mobile Safari sync, and iOS gyroscope parallax with deadzone filtering.
 - **Procedural Web Audio Engine:** 2.4s stereo convolution reverb, sonar feedback delay, `tanh` shatter distortion, harmonized hit-streak crystal bells, and a sample-accurate lookahead synthwave sequencer (92 → 144 BPM endgame escalation).
 - **Shared Authoritative Engine:** `src/game/engine.mjs` is pure and runtime-agnostic — the browser client, local Node WebSocket server, and Cloudflare Durable Objects all execute the exact same rules.
@@ -121,6 +121,8 @@ Pushes to `main` automatically run `typecheck`, `test`, `build`, and deploy to C
 ---
 
 ## Verification
+
+Open `/?perf=1` to see rendered FPS, estimated browser refresh rate, frame times, drawing buffer size, antialiasing and quality. In `Auto`, compare moving the pointer or playing a turn with leaving the game idle. The overlay starts a new timing window on each activity change. An intentional idle limit is separate from the governor's `CAP30` indicator for a detected system frame limit.
 
 ```bash
 pnpm typecheck      # Strict TypeScript check

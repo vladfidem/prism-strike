@@ -1,5 +1,41 @@
-import { describe, expect, it } from 'vitest';
-import { computeBloomChainPlan } from '../src/scene/post-fx';
+import * as THREE from 'three';
+import { describe, expect, it, vi } from 'vitest';
+import { computeBloomChainPlan, createPostFxRig } from '../src/scene/post-fx';
+import { resolveQualityProfile } from '../src/scene/quality';
+
+it('releases the intermediate HDR target when DPR drops and recreates it on demand', () => {
+  const targets: THREE.WebGLRenderTarget[] = [];
+  const renderer = {
+    capabilities: { isWebGL2: true, maxSamples: 4 },
+    getContext: () => ({ getExtension: () => ({}) }),
+    setRenderTarget: (target: THREE.WebGLRenderTarget | null) => {
+      if (target) targets.push(target);
+    },
+    autoClear: true,
+    render: vi.fn(),
+    clear: vi.fn(),
+  };
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color();
+  const rig = createPostFxRig(renderer as unknown as THREE.WebGLRenderer, scene,
+    new THREE.PerspectiveCamera(), 1440, 900, 2, resolveQualityProfile('auto'));
+  rig.render();
+  const half = targets.find(t => t.width === 1440)!;
+  const disposed = vi.fn();
+  half.addEventListener('dispose', disposed);
+  rig.resize(1440, 900, 1);
+  expect(disposed).toHaveBeenCalledOnce();
+  targets.length = 0;
+  rig.render();
+  expect(targets.filter(t => t.width === 1440)).toHaveLength(1);
+  rig.resize(1440, 900, 2);
+  targets.length = 0;
+  rig.render();
+  expect(targets.some(t => t.width === 1440 && t !== half)).toBe(true);
+  expect(renderer.clear).not.toHaveBeenCalled();
+  expect(renderer.autoClear).toBe(true);
+  rig.dispose();
+});
 
 describe('computeBloomChainPlan anti-aliasing downsample ratios', () => {
   it('enables intermediate 2:1 prefilter for iPhone 3x so no single step exceeds ~2.35:1', () => {

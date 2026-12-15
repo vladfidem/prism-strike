@@ -27,7 +27,7 @@ export interface ResolvedQualityProfile {
   maxAnisotropy: number;
   maxFlashLights: number;
   staticGrain: boolean;
-  /** Upper bound on target FPS for the adaptive DPR governor (60 on mobile to keep full DPR crisp). */
+  /** Active frame budget for adaptive rendering. Fixed presets follow the display. */
   targetFpsCap: number;
 }
 
@@ -163,7 +163,7 @@ export function resolveQualityProfile(preset: QualityPreset, env?: DeviceEnv): R
 
   // Auto (adaptive): maximizes crispness up to native DPR while adapting down under sustained load
   if (isIos || isMobile) {
-    const { dprStart, dprFloor, dprCeiling } = clampBounds(3, 2.5, 1.5);
+    const { dprStart, dprFloor, dprCeiling } = clampBounds(3, 2, 1.5);
     return {
       preset: 'auto',
       effectiveTier: 'high',
@@ -185,12 +185,12 @@ export function resolveQualityProfile(preset: QualityPreset, env?: DeviceEnv): R
     };
   }
 
-  const { dprStart, dprFloor, dprCeiling } = clampBounds(2, 2, 1);
+  const { dprStart, dprFloor, dprCeiling } = clampBounds(2, 1.5, 1);
   return {
     preset: 'auto',
     effectiveTier: 'high',
     adaptive: true,
-    msaaSamples: 4,
+    msaaSamples: 2,
     dprStart,
     dprFloor,
     dprCeiling,
@@ -203,6 +203,6 @@ export function resolveQualityProfile(preset: QualityPreset, env?: DeviceEnv): R
     maxAnisotropy: 8,
     maxFlashLights: 4,
     staticGrain: false,
-    targetFpsCap: 240,
+    targetFpsCap: 60,
   };
 }

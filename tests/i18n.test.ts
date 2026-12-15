@@ -34,4 +34,15 @@ describe('UA / EN localization completeness and combat popup consistency', () =>
       expect(text).not.toMatch(/\b(HIT|VOID|CHAIN|SHATTERED|SCAN|RICOCHET)\b/i);
     }
   });
+
+  it('localizes Ukrainian profile and daily labels naturally while preserving ELO', () => {
+    const uk = DICTIONARIES.uk;
+    expect(uk.profileTabDaily).not.toMatch(/Daily/i);
+    expect(uk.profileDailyStreak).not.toMatch(/Daily/i);
+    expect(uk.leaderboardDailyEmpty).not.toMatch(/Daily/i);
+    expect(uk.dailyBadge(12)).not.toMatch(/Daily/i);
+    expect(uk.botDifficultyBlurb.architect).not.toMatch(/OVERDRIVE/);
+    expect(uk.profileTabElo).toContain('ELO');
+    expect(uk.leaderboardColElo).toBe('ELO');
+  });
 });

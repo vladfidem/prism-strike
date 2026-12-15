@@ -1,5 +1,35 @@
-import { describe, expect, it } from 'vitest';
-import { FrameStats, isPerfOverlayEnabled } from '../src/scene/perf-monitor';
+import { describe, expect, it, vi } from 'vitest';
+import { FrameStats, PerfMonitor, isPerfOverlayEnabled } from '../src/scene/perf-monitor';
+
+it('reports rendered FPS, activity, quality and antialiasing without mixing idle samples into play', () => {
+  const pre = { textContent: '', setAttribute: vi.fn() };
+  vi.stubGlobal('document', {
+    documentElement: { lang: 'en' }, createElement: () => pre, body: { appendChild: vi.fn() },
+  });
+  try {
+    const perf = new PerfMonitor(undefined, '?perf=1');
+    const metrics = {
+      dpr: 1.5, bufWidth: 2160, bufHeight: 1350, drawCalls: 161, triangles: 72153,
+      governorLabel: 'AUTO:1.50', msaaSamples: 2, preset: 'auto' as const, idle: true,
+    };
+    const readMetrics = vi.fn(() => metrics);
+    for (let i = 0; i <= 60; i++) perf.recordRefresh(i * 1000 / 120);
+    perf.recordFrame(500, 1000 / 30, readMetrics);
+    expect(pre.textContent).toContain('FPS 30/120Hz');
+    expect(pre.textContent).toContain('MSAA 2×');
+    expect(pre.textContent).toContain('Auto');
+    expect(pre.textContent).toContain('Idle');
+    perf.recordFrame(533, 1000 / 30, readMetrics);
+    expect(readMetrics).toHaveBeenCalledOnce();
+    perf.reset();
+    perf.recordFrame(800, 1000 / 60, () => ({ ...metrics, msaaSamples: 0, idle: false }));
+    expect(pre.textContent).toContain('FPS 60');
+    expect(pre.textContent).toContain('Active');
+    expect(pre.textContent).toContain('FXAA');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('FrameStats sliding window metrics', () => {
   it('returns empty zeroed stats with 60Hz fallback before any frames are recorded', () => {

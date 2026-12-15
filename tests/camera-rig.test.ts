@@ -190,6 +190,16 @@ describe('CameraRig turn focus, zoom, and viewport resilience', () => {
     expect(rig.getPanOffset()).toEqual({ x: 0, z: 0 });
   });
 
+  it('stops signaling activity after the phone is tilted and held still', () => {
+    const filter = new GyroParallaxFilter();
+    filter.update(0, 42);
+    for (let frame = 0; frame < 180; frame++) filter.update(13, 42);
+    const still = filter.update(13, 42);
+    expect(still.changed).toBe(false);
+    expect(still.nx).toBeCloseTo(0.48, 2);
+    expect(filter.update(20, 42).changed).toBe(true);
+  });
+
   it('filters gyroscope micro-jitter within deadzone while smoothly tracking real device tilts', () => {
     const filter = new GyroParallaxFilter({ deadzoneDeg: 0.55, alpha: 0.25 });
 

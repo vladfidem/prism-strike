@@ -32,7 +32,13 @@ export interface Dictionary {
   nicknameLabel: string;
   nicknamePlaceholder: string;
   nicknameSave: string;
+  nicknameChange: string;
   nicknameSaved: string;
+  nicknameChanged: string;
+  nicknamePromptTitle: string;
+  nicknamePromptHint: string;
+  nicknamePromptSkip: string;
+  nicknameNudgeHint: string;
   nicknameErrorTaken: string;
   nicknameErrorTooShort: string;
   nicknameErrorTooLong: string;
@@ -41,6 +47,7 @@ export interface Dictionary {
   syncSectionTitle: string;
   syncSectionHint: string;
   syncRevealCode: string;
+  syncHideCode: string;
   syncCopyCode: string;
   syncCopied: string;
   syncInputPlaceholder: string;
@@ -176,6 +183,8 @@ export interface Dictionary {
   cellsUnit: string;
   ghostLock: string;
   quickBattleBadge: string;
+  perfActive: string;
+  perfIdle: string;
   qualityLabel: string;
   qualityAuto: string;
   qualityHigh: string;
@@ -230,14 +239,20 @@ const UK: Dictionary = {
   profileWins: 'Перемог',
   profileAccuracy: 'Влучність',
   profileBestCombo: 'Макс. серія',
-  profileDailyStreak: 'Daily-серія',
+  profileDailyStreak: 'Щоденна серія',
   profileTabProfile: 'Профіль',
-  profileTabDaily: 'Daily Top',
+  profileTabDaily: 'Топ дня',
   profileTabElo: 'Онлайн ELO',
   nicknameLabel: 'Унікальний позивний (для рейтингу)',
   nicknamePlaceholder: '3–16 символів, напр. NeonFox',
   nicknameSave: 'Зберегти',
+  nicknameChange: 'Змінити',
   nicknameSaved: 'Позивний збережено в хмарі!',
+  nicknameChanged: 'Позивний змінено! Попередній тепер вільний.',
+  nicknamePromptTitle: 'Як підписати тебе в рейтингу?',
+  nicknamePromptHint: 'Необов’язково — завжди можна задати або змінити в профілі.',
+  nicknamePromptSkip: 'Пропустити',
+  nicknameNudgeHint: 'Задай позивний у профілі для таблиці лідерів',
   nicknameErrorTaken: 'Цей позивний уже зайнятий іншим гравцем.',
   nicknameErrorTooShort: 'Мінімум 3 символи.',
   nicknameErrorTooLong: 'Максимум 16 символів.',
@@ -246,6 +261,7 @@ const UK: Dictionary = {
   syncSectionTitle: 'Перенесення між пристроями',
   syncSectionHint: 'Скопіюй свій код на цьому пристрої та введи на іншому, щоб перенести ранг, теми й ELO.',
   syncRevealCode: 'Показати код',
+  syncHideCode: 'Сховати код',
   syncCopyCode: 'Копіювати код',
   syncCopied: 'Код скопійовано',
   syncInputPlaceholder: 'PRSM-XXXX-XXXX',
@@ -255,7 +271,7 @@ const UK: Dictionary = {
   syncErrorInvalid: 'Невірний формат коду (PRSM-XXXX-XXXX).',
   leaderboardLoading: 'Завантаження рейтингу…',
   leaderboardOffline: 'Рейтинг недоступний офлайн.',
-  leaderboardDailyEmpty: 'Сьогодні ще ніхто не переміг Daily Prism — стань першим!',
+  leaderboardDailyEmpty: 'Сьогодні ще ніхто не пройшов Щоденну Призму — стань першим!',
   leaderboardEloEmpty: 'Поки немає зіграних рейтингових партій.',
   leaderboardColPlayer: 'Гравець',
   leaderboardColShots: 'Ходи',
@@ -274,7 +290,7 @@ const UK: Dictionary = {
   themeUnlockHints: {
     cyber: 'Доступно одразу',
     solar: 'За 3 перемоги',
-    amethyst: 'Переможи Титана або Daily',
+    amethyst: 'Переможи Титана або Щоденну',
     emerald: 'Серія 4× влучань',
   },
   themeUnlockedToast: (themeName) => `Відкрито тему арени: ${themeName}!`,
@@ -290,7 +306,7 @@ const UK: Dictionary = {
   shareCardLoss: 'ПОРАЗКА',
   shareCardShotsUnit: 'пострілів',
   shareCardComboUnit: 'серія',
-  dailyBadge: (num) => `DAILY #${num}`,
+  dailyBadge: (num) => `ЩОДЕННА #${num}`,
   botDifficultyLabel: 'Рівень бота',
   botDifficultyName: {
     cadet: 'Іскра',
@@ -300,7 +316,7 @@ const UK: Dictionary = {
   botDifficultyBlurb: {
     cadet: 'Стріляє навмання, добиває через раз.',
     operator: 'Теплова карта з живими людськими помилками.',
-    architect: 'Максимум щільності поля та OVERDRIVE без жалю.',
+    architect: 'Максимум щільності поля та Овердрайв без жалю.',
   },
   overdriveLabel: 'Режим Овердрайв',
   overdriveHint: '3 влучання заряджають ЕХО-СКАН (2×2) або РИКОШЕТ-ПРОМІНЬ.',
@@ -409,6 +425,8 @@ const UK: Dictionary = {
   cellsUnit: 'кл.',
   ghostLock: 'Приціл суперника на вашому полі',
   quickBattleBadge: 'Щит замасковано',
+  perfActive: 'Активно',
+  perfIdle: 'Очікування',
   qualityLabel: 'Графіка',
   qualityAuto: 'Авто',
   qualityHigh: 'Висока',
@@ -480,15 +498,22 @@ const EN: Dictionary = {
   nicknameLabel: 'Unique callsign (for leaderboards)',
   nicknamePlaceholder: '3–16 chars, e.g. NeonFox',
   nicknameSave: 'Save',
+  nicknameChange: 'Change',
   nicknameSaved: 'Callsign saved to cloud!',
+  nicknameChanged: 'Callsign updated! Your previous one is now available.',
+  nicknamePromptTitle: 'Choose a callsign for leaderboards?',
+  nicknamePromptHint: 'Optional — you can set or change it anytime in your profile.',
+  nicknamePromptSkip: 'Skip',
+  nicknameNudgeHint: 'Set a callsign in your profile for leaderboards',
   nicknameErrorTaken: 'That callsign is already taken.',
   nicknameErrorTooShort: 'At least 3 characters required.',
   nicknameErrorTooLong: 'Maximum 16 characters.',
   nicknameErrorInvalid: 'Use letters, digits, space, _ or -.',
   nicknameErrorNetwork: 'Could not reach server. Try again later.',
   syncSectionTitle: 'Cross-device sync',
-  syncSectionHint: 'Reveal your sync code here and enter it on another device to carry over rank, themes & ELO.',
+  syncSectionHint: 'Copy your sync code here and enter it on another device to carry over rank, themes & ELO.',
   syncRevealCode: 'Show code',
+  syncHideCode: 'Hide code',
   syncCopyCode: 'Copy code',
   syncCopied: 'Code copied',
   syncInputPlaceholder: 'PRSM-XXXX-XXXX',
@@ -533,7 +558,7 @@ const EN: Dictionary = {
   shareCardLoss: 'DEFEAT',
   shareCardShotsUnit: 'shots',
   shareCardComboUnit: 'chain',
-  dailyBadge: (num) => `DAILY #${num}`,
+  dailyBadge: (num) => `ЩОДЕННА #${num}`,
   botDifficultyLabel: 'Bot tier',
   botDifficultyName: {
     cadet: 'Spark',
@@ -652,6 +677,8 @@ const EN: Dictionary = {
   cellsUnit: 'cells',
   ghostLock: 'Enemy targeting marker active',
   quickBattleBadge: 'Cloak active',
+  perfActive: 'Active',
+  perfIdle: 'Idle',
   qualityLabel: 'Graphics',
   qualityAuto: 'Auto',
   qualityHigh: 'High',

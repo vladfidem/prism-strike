@@ -226,6 +226,7 @@ const FINAL_COMPOSITE_FRAG = /* glsl */ `
 `;
 
 export interface PostFxRig {
+  readonly msaaSamples: number | null;
   render: () => void;
   spikeAberration: (amount: number) => void;
   flashScreen: (amount: number) => void;
@@ -476,6 +477,7 @@ export function createPostFxRig(
   let fallbackDirectRender = false;
 
   return {
+    get msaaSamples() { return fallbackDirectRender ? null : sceneSamples; },
     render() {
       if (fallbackDirectRender) {
         renderer.setRenderTarget(null);
@@ -483,12 +485,13 @@ export function createPostFxRig(
         return;
       }
       const prevAutoClear = renderer.autoClear;
-      renderer.autoClear = false;
       try {
         // 1. Scene render into hardware-MSAA HDR target
         renderer.setRenderTarget(sceneTarget);
-        renderer.clear(true, true, false);
+        renderer.autoClear = true;
         renderer.render(scene, camera);
+        // Fullscreen replacement passes cover the target. Additive passes need the existing mip.
+        renderer.autoClear = false;
 
         // 2. Dual-filter bloom on fixed CSS-resolution pyramid (with 2:1 anti-aliasing prefilter when DPR ratio > 2.35)
         if (bloomEnabled) {
@@ -500,18 +503,15 @@ export function createPostFxRig(
           if (bloomPlan.useHalfPrefilter) {
             const half = ensureHalfTarget();
             renderer.setRenderTarget(half);
-            renderer.clear(true, false, false);
             renderer.render(fsMesh, fsCam);
 
             downsampleMat.uniforms.tInput!.value = half.texture;
             (downsampleMat.uniforms.uTexelSize!.value as THREE.Vector2).set(1 / half.width, 1 / half.height);
             fsMesh.material = downsampleMat;
             renderer.setRenderTarget(mip0);
-            renderer.clear(true, false, false);
             renderer.render(fsMesh, fsCam);
           } else {
             renderer.setRenderTarget(mip0);
-            renderer.clear(true, false, false);
             renderer.render(fsMesh, fsCam);
           }
 
@@ -522,7 +522,6 @@ export function createPostFxRig(
             downsampleMat.uniforms.tInput!.value = src.texture;
             (downsampleMat.uniforms.uTexelSize!.value as THREE.Vector2).set(1 / src.width, 1 / src.height);
             renderer.setRenderTarget(dst);
-            renderer.clear(true, false, false);
             renderer.render(fsMesh, fsCam);
           }
 
@@ -545,17 +544,14 @@ export function createPostFxRig(
 
         if (fxaaTarget && fxaaMat) {
           renderer.setRenderTarget(fxaaTarget);
-          renderer.clear(true, false, false);
           renderer.render(fsMesh, fsCam);
 
           fxaaMat.uniforms.tDiffuse!.value = fxaaTarget.texture;
           fsMesh.material = fxaaMat;
           renderer.setRenderTarget(null);
-          renderer.clear(true, false, false);
           renderer.render(fsMesh, fsCam);
         } else {
           renderer.setRenderTarget(null);
-          renderer.clear(true, false, false);
           renderer.render(fsMesh, fsCam);
         }
       } catch {
@@ -613,10 +609,9 @@ export function createPostFxRig(
       }
 
       bloomPlan = computeBloomChainPlan(bufW, bufH, cssW, cssH);
-      if (bloomEnabled && bloomPlan.useHalfPrefilter && halfTarget) {
-        if (halfTarget.width !== bloomPlan.halfW || halfTarget.height !== bloomPlan.halfH) {
-          halfTarget.setSize(bloomPlan.halfW, bloomPlan.halfH);
-        }
+      if (!bloomPlan.useHalfPrefilter && halfTarget) {
+        halfTarget.dispose();
+        halfTarget = null;
       }
     },
     dispose() {

@@ -608,6 +608,7 @@ export function createResonatorMesh(
  */
 export function createShatteredHologram(resonator: PlacedResonator, colorHex: number): {
   group: THREE.Group;
+  setColor: (nextHex: number) => void;
   update: (time: number, tileLift?: number) => void;
   dispose: () => void;
 } {
@@ -646,6 +647,9 @@ export function createShatteredHologram(resonator: PlacedResonator, colorHex: nu
 
   return {
     group: holo,
+    setColor(nextHex: number) {
+      mat.color.setHex(nextHex).multiplyScalar(1.85);
+    },
     update(time, tileLift = 0) {
       const glitch = Math.sin(time * 13 + seed) > 0.96 ? 0.25 : 1;
       mat.opacity = (0.44 + 0.24 * Math.sin(time * 2.5 + seed)) * glitch;

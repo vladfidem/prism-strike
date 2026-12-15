@@ -86,7 +86,9 @@ export class GyroParallaxFilter {
     const dy = this.filteredBeta - this.committedBeta;
     const dist = Math.hypot(dx, dy);
 
-    if (dist <= this.deadzoneDeg) {
+    // A filtered tilt approaches the deadzone asymptotically. Sub-millidegree residuals
+    // must not keep waking the renderer after the device has stopped moving.
+    if (dist <= this.deadzoneDeg + 0.001) {
       this.out.changed = false;
       return this.out;
     }

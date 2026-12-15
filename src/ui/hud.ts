@@ -99,6 +99,8 @@ export interface HudSnapshot {
   nicknameDraft: string;
   nicknameBusy: boolean;
   nicknameStatus: { kind: 'ok' | 'err'; text: string } | null;
+  nicknamePromptOpen: boolean;
+  nicknamePromptDismissed: boolean;
   syncCodeRevealed: boolean;
   syncCodeCopied: boolean;
   syncCodeDraft: string;
@@ -140,6 +142,7 @@ export interface HudActions {
   onSetProfileTab: (tab: ProfileModalTab) => void;
   onNicknameInput: (value: string) => void;
   onSaveNickname: (nickname: string) => void;
+  onDismissNicknamePrompt: () => void;
   onToggleRevealSyncCode: () => void;
   onCopySyncCode: () => void;
   onSyncCodeInput: (value: string) => void;
@@ -241,6 +244,7 @@ export class HudView {
   }
 
   render(snap: HudSnapshot): void {
+    if (this.root.dataset.quality !== snap.qualityPreset) this.root.dataset.quality = snap.qualityPreset;
     const t = DICTIONARIES[snap.locale];
 
     // Preserve active input caret when minor flags update
@@ -440,6 +444,9 @@ export class HudView {
         case 'toggle-profile':
           this.actions.onToggleProfile();
           break;
+        case 'dismiss-nickname-prompt':
+          this.actions.onDismissNicknamePrompt();
+          break;
         case 'reveal-sync-code':
           this.actions.onToggleRevealSyncCode();
           break;
@@ -556,7 +563,12 @@ export class HudView {
       this.actions.onJoinCodeInput(cleaned);
     } else if (target.id === 'nickname-input') {
       const submitBtn = target.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
-      if (submitBtn) submitBtn.disabled = target.value.trim().length < 3;
+      if (submitBtn) {
+        const normalized = target.value.trim().replace(/\s+/g, ' ');
+        const current = target.dataset.currentNickname ?? '';
+        const unchanged = current.length > 0 && normalized === current;
+        submitBtn.disabled = normalized.length < 3 || unchanged;
+      }
       this.actions.onNicknameInput(target.value);
     } else if (target.id === 'sync-code-input') {
       const cleaned = target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 14);

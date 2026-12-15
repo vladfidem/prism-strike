@@ -203,6 +203,8 @@ export function renderUtilities(
 ): string {
   const isTopDown = snap.cameraViewMode === 'topdown';
   const rankTier = getRankTier(snap.profile);
+  const showNickNudge = !snap.profile.nickname && snap.nicknamePromptDismissed;
+  const profileTooltip = showNickNudge ? t.nicknameNudgeHint : t.profileTitle;
   return `
     <div class="utility-bar hud-interactive">
       ${options.includeZoomInline ? renderZoomControls(snap.zoom, t, 'zoom-bar--inline') : ''}
@@ -211,14 +213,15 @@ export function renderUtilities(
           options.showProfileBtn
             ? `<button
                 type="button"
-                class="icon-btn profile-pill ${snap.profileOpen ? 'is-open' : ''}"
+                class="icon-btn profile-pill ${snap.profileOpen ? 'is-open' : ''} ${showNickNudge ? 'has-nick-nudge' : ''}"
                 data-action="toggle-profile"
                 aria-expanded="${snap.profileOpen ? 'true' : 'false'}"
-                aria-label="${escapeHtml(t.profileButtonLabel)}"
-                title="${escapeHtml(t.profileTitle)}"
+                aria-label="${escapeHtml(showNickNudge ? t.nicknameNudgeHint : t.profileButtonLabel)}"
+                title="${escapeHtml(profileTooltip)}"
               >
                 ${trophyIconSvg()}
                 <span>${escapeHtml(t.rankNames[rankTier])}</span>
+                ${showNickNudge ? '<span class="profile-pill__dot" aria-hidden="true"></span>' : ''}
               </button>`
             : ''
         }
@@ -361,6 +364,12 @@ export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
         ? snap.profile.syncCode
         : 'PRSM-••••-••••'
       : '—';
+    const syncToggleLabel = snap.syncCodeRevealed ? t.syncHideCode : t.syncRevealCode;
+    const currentNickname = snap.profile.nickname ?? '';
+    const normalizedDraft = snap.nicknameDraft.trim().replace(/\s+/g, ' ');
+    const nicknameUnchanged = currentNickname.length > 0 && normalizedDraft === currentNickname;
+    const nicknameSubmitDisabled = snap.nicknameBusy || normalizedDraft.length < 3 || nicknameUnchanged;
+    const nicknameBtnLabel = currentNickname ? t.nicknameChange : t.nicknameSave;
 
     bodyHtml = `
       <form class="cloud-field-form" data-form="save-nickname">
@@ -373,11 +382,12 @@ export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
             maxlength="16"
             autocomplete="off"
             spellcheck="false"
+            data-current-nickname="${escapeHtml(currentNickname)}"
             value="${escapeHtml(snap.nicknameDraft)}"
             placeholder="${escapeHtml(t.nicknamePlaceholder)}"
           />
-          <button type="submit" class="btn btn--primary btn--sm" ${snap.nicknameBusy || snap.nicknameDraft.trim().length < 3 ? 'disabled' : ''}>
-            ${escapeHtml(t.nicknameSave)}
+          <button type="submit" class="btn btn--primary btn--sm" ${nicknameSubmitDisabled ? 'disabled' : ''}>
+            ${escapeHtml(nicknameBtnLabel)}
           </button>
         </div>
         ${
@@ -396,13 +406,20 @@ export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
         <div class="themes-section__title">${escapeHtml(t.syncSectionTitle)}</div>
         <p class="sync-hint">${escapeHtml(t.syncSectionHint)}</p>
         <div class="sync-own-row">
-          <code class="sync-code-pill">${escapeHtml(syncCodeText)}</code>
+          <button
+            type="button"
+            class="sync-code-pill"
+            data-action="reveal-sync-code"
+            aria-pressed="${snap.syncCodeRevealed ? 'true' : 'false'}"
+            aria-label="${escapeHtml(syncToggleLabel)}"
+            title="${escapeHtml(syncToggleLabel)}"
+            ${snap.profile.syncCode ? '' : 'disabled'}
+          >
+            ${escapeHtml(syncCodeText)}
+          </button>
           ${
             snap.profile.syncCode
-              ? `<button type="button" class="btn btn--sm" data-action="reveal-sync-code">
-                  ${escapeHtml(snap.syncCodeRevealed ? '•••' : t.syncRevealCode)}
-                </button>
-                <button type="button" class="btn btn--sm" data-action="copy-sync-code">
+              ? `<button type="button" class="btn btn--sm" data-action="copy-sync-code">
                   ${escapeHtml(snap.syncCodeCopied ? t.syncCopied : t.syncCopyCode)}
                 </button>`
               : ''
@@ -443,10 +460,10 @@ export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
           : `
             <div class="lb-table">
               <div class="lb-row lb-row--head">
-                <span>#</span>
+                <span class="lb-head-rank">#</span>
                 <span>${escapeHtml(t.leaderboardColPlayer)}</span>
-                <span>${escapeHtml(t.leaderboardColShots)}</span>
-                <span>${escapeHtml(t.leaderboardColAcc)}</span>
+                <span class="lb-head-num">${escapeHtml(t.leaderboardColShots)}</span>
+                <span class="lb-head-num">${escapeHtml(t.leaderboardColAcc)}</span>
               </div>
               ${data.entries
                 .map(
@@ -481,10 +498,10 @@ export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
           : `
             <div class="lb-table">
               <div class="lb-row lb-row--head">
-                <span>#</span>
+                <span class="lb-head-rank">#</span>
                 <span>${escapeHtml(t.leaderboardColPlayer)}</span>
-                <span>${escapeHtml(t.leaderboardColElo)}</span>
-                <span>${escapeHtml(t.leaderboardColWins)}</span>
+                <span class="lb-head-num">${escapeHtml(t.leaderboardColElo)}</span>
+                <span class="lb-head-num">${escapeHtml(t.leaderboardColWins)}</span>
               </div>
               ${data.entries
                 .map(
@@ -883,6 +900,39 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
             t.eloDeltaLabel(snap.eloDelta.delta, snap.eloDelta.after),
           )}</div>`
         : '';
+    const postgameNickPromptHtml =
+      snap.nicknamePromptOpen && !snap.profile.nickname
+        ? `<form class="postgame-nick-prompt" data-form="save-nickname">
+            <div class="postgame-nick-prompt__head">
+              <span class="postgame-nick-prompt__title">${escapeHtml(t.nicknamePromptTitle)}</span>
+              <button type="button" class="postgame-nick-prompt__skip" data-action="dismiss-nickname-prompt">
+                ${escapeHtml(t.nicknamePromptSkip)}
+              </button>
+            </div>
+            <p class="postgame-nick-prompt__hint">${escapeHtml(t.nicknamePromptHint)}</p>
+            <div class="cloud-field-row">
+              <input
+                id="nickname-input"
+                class="cloud-input"
+                type="text"
+                maxlength="16"
+                autocomplete="off"
+                spellcheck="false"
+                data-current-nickname=""
+                value="${escapeHtml(snap.nicknameDraft)}"
+                placeholder="${escapeHtml(t.nicknamePlaceholder)}"
+              />
+              <button type="submit" class="btn btn--primary btn--sm" ${snap.nicknameBusy || snap.nicknameDraft.trim().replace(/\s+/g, ' ').length < 3 ? 'disabled' : ''}>
+                ${escapeHtml(t.nicknameSave)}
+              </button>
+            </div>
+            ${
+              snap.nicknameStatus
+                ? `<div class="cloud-status cloud-status--${snap.nicknameStatus.kind}" role="status">${escapeHtml(snap.nicknameStatus.text)}</div>`
+                : ''
+            }
+          </form>`
+        : '';
     overlayHtml = `
       <div class="curtain-overlay curtain-overlay--endgame hud-interactive">
         <div class="curtain-card">
@@ -897,6 +947,7 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
             <div class="stat-box"><strong>${stats.maxCombo}×</strong><span>${escapeHtml(t.statMaxCombo)}</span></div>
             <div class="stat-box"><strong>${stats.shattered}</strong><span>${escapeHtml(t.statShattered)}</span></div>
           </div>
+          ${postgameNickPromptHtml}
           ${endgameEmotesHtml}
           ${snap.waitingRematch ? `<p class="waiting-note">${escapeHtml(t.waitingRematch)}</p>` : ''}
           <div class="card-actions">

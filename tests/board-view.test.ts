@@ -51,6 +51,30 @@ describe('BoardView hotseat turn-swap synchronization', () => {
     vi.unstubAllGlobals();
   });
 
+  it('keeps miss markers aligned through rest, a bounce and a board swap', () => {
+    const board = new BoardView('enemy');
+    board.syncShots({ '2,3': 'miss' }, true);
+    const markers: THREE.InstancedMesh[] = [];
+    board.group.traverse((node) => {
+      if (node instanceof THREE.InstancedMesh && node.visible && node.count === 1) markers.push(node);
+    });
+    expect(markers).toHaveLength(2);
+    const [ring, dot] = markers as [THREE.InstancedMesh, THREE.InstancedMesh];
+    const step = () => board.update(1, 1 / 60, 1 / 60, false);
+    step();
+    const restingY = ring.instanceMatrix.array[13]!;
+    const version = ring.instanceMatrix.version;
+    step();
+    expect(ring.instanceMatrix.version).toBe(version);
+    board.bounceCell(2, 3);
+    step();
+    expect(ring.instanceMatrix.array[13]).toBeGreaterThan(restingY);
+    expect(dot.instanceMatrix.array[13]).toBe(ring.instanceMatrix.array[13]);
+    board.syncShots({}, true);
+    expect(ring.visible || dot.visible).toBe(false);
+    board.dispose();
+  });
+
   it('repositions shattered holograms when both players shatter a resonator with the same id', () => {
     const board = new BoardView('enemy');
     const p2Spark: PlacedResonator = { id: 'spark-1', type: 'spark', size: 1, row: 9, col: 9, orientation: 'h' };
@@ -125,6 +149,28 @@ describe('BoardView hotseat turn-swap synchronization', () => {
     embers = findEmberGroups(board);
     expect(embers).toHaveLength(1);
     expect(embers[0]!.userData.lift).toBeCloseTo(0.54, 3);
+
+    board.dispose();
+  });
+
+  it('recolors active enemy shattered holograms live when switching Arena Theme', () => {
+    const board = new BoardView('enemy');
+    const spark: PlacedResonator = { id: 'spark-1', type: 'spark', size: 1, row: 2, col: 4, orientation: 'h' };
+
+    board.syncShatteredHolograms([spark], 0xff2bd6);
+    const holos = findHologramGroups(board);
+    expect(holos).toHaveLength(1);
+    const line = holos[0]!.children[0] as THREE.LineSegments;
+    const mat = line.material as THREE.LineBasicMaterial;
+    const before = mat.color.clone();
+
+    // Switch to Emerald theme (secondaryHex = 0xff6b35, primaryHex = 0x22ff99)
+    board.setAccentColor(0xff6b35, 0x22ff99);
+    const expected = new THREE.Color(0xff6b35).multiplyScalar(1.85);
+    expect(mat.color.r).toBeCloseTo(expected.r, 4);
+    expect(mat.color.g).toBeCloseTo(expected.g, 4);
+    expect(mat.color.b).toBeCloseTo(expected.b, 4);
+    expect(mat.color.equals(before)).toBe(false);
 
     board.dispose();
   });

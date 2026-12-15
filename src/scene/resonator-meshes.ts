@@ -80,6 +80,22 @@ const PURE_WHITE = new THREE.Color(0xffffff);
 const WHITE_HDR = new THREE.Color(5, 5, 5);
 const SCRATCH_COLOR = new THREE.Color();
 const SCRATCH_BASE = new THREE.Color();
+const SCRATCH_HOUSING_BASE = new THREE.Color(0x16192c);
+
+let resonatorThemeRevision = 0;
+
+/**
+ * Updates the shared 'cyan' (defense/self) and 'magenta' (target/enemy) resonator
+ * accent & housing palettes so every live 3D resonator (boards, tray, drag carrier,
+ * lobby showcase) automatically adopts the active Arena Theme on the next frame.
+ */
+export function setResonatorThemeColors(primaryHex: number, secondaryHex: number): void {
+  PALETTES.cyan.accent = primaryHex;
+  PALETTES.magenta.accent = secondaryHex;
+  PALETTES.cyan.housing = SCRATCH_HOUSING_BASE.clone().lerp(new THREE.Color(primaryHex), 0.16).getHex();
+  PALETTES.magenta.housing = SCRATCH_HOUSING_BASE.clone().lerp(new THREE.Color(secondaryHex), 0.18).getHex();
+  resonatorThemeRevision += 1;
+}
 
 export function orientationToYaw(orientation: Orientation): number {
   return orientation === 'v' ? -Math.PI / 2 : 0;
@@ -111,6 +127,7 @@ export function createResonatorMesh(
 
   const pal = PALETTES[initialMode];
   const accentColor = new THREE.Color(pal.accent);
+  let appliedThemeRev = resonatorThemeRevision;
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const glows: GlowEntry[] = [];
@@ -471,6 +488,29 @@ export function createResonatorMesh(
     }
   };
 
+  const applyModePalette = (mode: ResonatorVisualMode): void => {
+    const next = PALETTES[mode];
+    accentColor.setHex(next.accent);
+    for (const h of housings) {
+      h.color.setHex(next.housing);
+      h.transparent = next.transparent;
+      h.opacity = next.hullOpacity;
+    }
+    for (const g of glasses) {
+      g.color.copy(accentColor).multiplyScalar(0.42);
+      g.emissive.copy(accentColor).multiplyScalar(0.14);
+      g.opacity = next.glassOpacity;
+    }
+    for (const g of glows) {
+      if (g.mat instanceof THREE.MeshBasicMaterial) {
+        g.mat.transparent = next.transparent;
+        g.mat.opacity = next.transparent ? 0.88 : 1;
+      } else {
+        g.mat.opacity = next.transparent ? 0.82 : 1;
+      }
+    }
+  };
+
   const handle: AnimatedResonatorHandle = {
     id,
     type,
@@ -487,26 +527,8 @@ export function createResonatorMesh(
     setMode(mode) {
       if (mode === currentMode) return;
       currentMode = mode;
-      const next = PALETTES[mode];
-      accentColor.setHex(next.accent);
-      for (const h of housings) {
-        h.color.setHex(next.housing);
-        h.transparent = next.transparent;
-        h.opacity = next.hullOpacity;
-      }
-      for (const g of glasses) {
-        g.color.copy(accentColor).multiplyScalar(0.42);
-        g.emissive.copy(accentColor).multiplyScalar(0.14);
-        g.opacity = next.glassOpacity;
-      }
-      for (const g of glows) {
-        if (g.mat instanceof THREE.MeshBasicMaterial) {
-          g.mat.transparent = next.transparent;
-          g.mat.opacity = next.transparent ? 0.88 : 1;
-        } else {
-          g.mat.opacity = next.transparent ? 0.82 : 1;
-        }
-      }
+      appliedThemeRev = resonatorThemeRevision;
+      applyModePalette(mode);
       applyGlowColors(0);
     },
     setDamage(fraction) {
@@ -558,6 +580,11 @@ export function createResonatorMesh(
       } else {
         pivot.position.x = 0;
         pivot.rotation.z = 0;
+      }
+
+      if (appliedThemeRev !== resonatorThemeRevision) {
+        appliedThemeRev = resonatorThemeRevision;
+        applyModePalette(currentMode);
       }
 
       applyGlowColors(time);

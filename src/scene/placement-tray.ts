@@ -44,6 +44,8 @@ export class PlacementTray {
 
   private readonly slots: TraySlot[] = [];
   private readonly captionMat: THREE.MeshBasicMaterial;
+  private readonly rimMat: THREE.ShaderMaterial;
+  private readonly strutMat: THREE.ShaderMaterial;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly anisotropy: number;
@@ -79,15 +81,15 @@ export class PlacementTray {
     this.group.add(plate);
 
     // Smooth cylindrical HDR neon perimeter tubes with analytical soft edges and fog disabled
-    const rimMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44, 0.034));
-    const strutMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44, 0.024));
+    this.rimMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44, 0.034));
+    this.strutMat = trackMat(createNeonTubeMaterial(COLOR_CYAN, 1.44, 0.024));
     buildNeonRectFrame(this.group, {
       width: trayW + 0.08,
       depth: trayD + 0.08,
       y: -0.11,
       radius: 0.034,
-      material: rimMat,
-      strutMaterial: strutMat,
+      material: this.rimMat,
+      strutMaterial: this.strutMat,
       strutHeight: 0.24,
       strutY: -0.22,
       strutRadius: 0.024,
@@ -165,6 +167,11 @@ export class PlacementTray {
     }
 
     this.group.visible = false;
+  }
+
+  setAccentColor(hex: number): void {
+    (this.rimMat.uniforms.uColor!.value as THREE.Color).setHex(hex);
+    (this.strutMat.uniforms.uColor!.value as THREE.Color).setHex(hex);
   }
 
   setCaption(text: string): void {

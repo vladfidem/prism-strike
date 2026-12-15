@@ -25,6 +25,7 @@ import {
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
 import { DragCarrier } from './drag-carrier';
 import { setNeonTubeViewportHeight } from './neon-tube';
+import { setResonatorThemeColors } from './resonator-meshes';
 import { PerfMonitor } from './perf-monitor';
 import { createPostFxRig, type PostFxRig } from './post-fx';
 import {
@@ -517,6 +518,8 @@ export class ArenaScene {
     this.environment.setThemeColors(theme.primaryHex, theme.secondaryHex, theme.bgHex);
     this.selfBoard.setAccentColor(theme.primaryHex);
     this.enemyBoard.setAccentColor(theme.secondaryHex);
+    this.placementTray.setAccentColor(theme.primaryHex);
+    setResonatorThemeColors(theme.primaryHex, theme.secondaryHex);
   }
 
   syncPlacementBoard(resonators: PlacedResonator[], instant = false, draggingId: string | null = null): void {

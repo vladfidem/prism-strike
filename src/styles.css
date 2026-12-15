@@ -1445,28 +1445,100 @@ input:focus-visible {
   max-width: 36ch;
 }
 
-.shield-progress {
+/* ---------- WebGL Unsupported Fallback ---------- */
+.webgl-fallback-wrap {
+  display: grid;
+  place-items: center;
   width: 100%;
-  height: 4px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
+  flex: 1;
+  padding: 16px 0;
 }
 
-.shield-progress__bar {
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(90deg, var(--cyan-aegis), var(--magenta-strike));
-  transform-origin: left center;
-  animation: shieldDrain 1s linear forwards;
+.webgl-fallback-card {
+  width: min(520px, 94vw);
+  padding: clamp(22px, 3.5vw, 32px);
+  background: linear-gradient(155deg, rgba(10, 18, 38, 0.94), rgba(6, 10, 24, 0.96));
+  border: 1px solid var(--line-cyan);
+  clip-path: var(--chamfer-md);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.72), 0 0 36px rgba(18, 242, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
 }
 
-@keyframes shieldDrain {
-  from {
-    transform: scaleX(1);
-  }
-  to {
-    transform: scaleX(0);
-  }
+.webgl-fallback-badge {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 138, 61, 0.55);
+  background: rgba(255, 138, 61, 0.12);
+  color: #ffb156;
+  box-shadow: 0 0 24px rgba(255, 138, 61, 0.2);
+}
+
+.webgl-fallback-badge svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.webgl-fallback-brand {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: var(--cyan-aegis);
+  opacity: 0.88;
+}
+
+.webgl-fallback-card h2 {
+  margin: 0;
+  font-size: clamp(21px, 3vw, 27px);
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.webgl-fallback-summary {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.52;
+  color: var(--ice-muted);
+  max-width: 44ch;
+}
+
+.webgl-fallback-hints {
+  width: 100%;
+  text-align: left;
+  padding: 14px 16px;
+  background: rgba(18, 242, 255, 0.05);
+  border: 1px solid rgba(18, 242, 255, 0.18);
+  clip-path: var(--chamfer-sm);
+}
+
+.webgl-fallback-hints h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #dff8ff;
+}
+
+.webgl-fallback-hints ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ice-muted);
 }
 
 .stats-grid {

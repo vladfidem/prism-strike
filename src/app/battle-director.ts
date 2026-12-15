@@ -162,7 +162,7 @@ export class BattleDirector {
       this.cb.setDisplayedView(next.nextView);
       this.cb.syncSceneFromView(next.nextView, false);
       this.cb.onRenderHud();
-      completeStep(720);
+      completeStep(next.nextView.config.quickBattle ? 1550 : 720);
       return;
     }
 

@@ -490,8 +490,8 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
         ${renderShutterBars()}
         <div class="curtain-card">
           <h2>${escapeHtml(t.shieldTitle(snap.shieldTargetLabel))}</h2>
-          <div class="shield-progress"><div class="shield-progress__bar"></div></div>
-          <button type="button" class="btn" data-action="reveal-shield">${escapeHtml(t.shieldRevealNow)}</button>
+          <p>${escapeHtml(t.shieldBody)}</p>
+          <button type="button" class="btn btn--primary" data-action="reveal-shield">${escapeHtml(t.shieldRevealNow)}</button>
         </div>
       </div>
     `;

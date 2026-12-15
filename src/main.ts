@@ -1,5 +1,6 @@
 import './styles.css';
 import { PrismStrikeApp } from './app';
+import { isWebGLAvailable, mountWebGLFallback } from './ui/webgl-fallback';
 
 const stage = document.getElementById('stage');
 const popups = document.getElementById('popups');
@@ -9,8 +10,21 @@ if (!stage || !popups || !hud) {
   throw new Error('PRISM STRIKE mount containers are missing');
 }
 
-const app = new PrismStrikeApp(stage, popups, hud);
+let disposeActive: () => void;
+
+if (!isWebGLAvailable()) {
+  disposeActive = mountWebGLFallback(hud);
+} else {
+  try {
+    const app = new PrismStrikeApp(stage, popups, hud);
+    disposeActive = () => app.dispose();
+  } catch (err) {
+    console.error('Failed to initialize PRISM STRIKE WebGL renderer:', err);
+    stage.replaceChildren();
+    disposeActive = mountWebGLFallback(hud);
+  }
+}
 
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => app.dispose());
+  import.meta.hot.dispose(() => disposeActive());
 }

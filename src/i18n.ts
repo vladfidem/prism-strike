@@ -67,7 +67,13 @@ export interface Dictionary {
   handoffPlacementBody: string;
   handoffContinue: string;
   shieldTitle: (playerLabel: string) => string;
+  shieldBody: string;
   shieldRevealNow: string;
+  webglTitle: string;
+  webglSummary: string;
+  webglHintsTitle: string;
+  webglHints: readonly string[];
+  webglRetryAction: string;
   overdriveReady: string;
   overdriveCharge: (value: number, max: number) => string;
   echoScanName: string;
@@ -200,7 +206,18 @@ const UK: Dictionary = {
   handoffPlacementBody: 'Попередню матрицю зашифровано. Натисніть кнопку, коли наступний гравець буде готовий.',
   handoffContinue: 'Готово, відкрити матрицю',
   shieldTitle: (playerLabel) => `Хід переходить: ${playerLabel}`,
-  shieldRevealNow: 'Відкрити зараз',
+  shieldBody: 'Поле суперника зашифровано. Передайте керування й натисніть кнопку, коли будете готові.',
+  shieldRevealNow: 'Готово, почати хід',
+  webglTitle: 'Для запуску гри потрібен WebGL',
+  webglSummary:
+    'Браузер не зміг створити 3D-контекст WebGL, тому ігрова арена не може відобразитися. Це часто трапляється у хмарних браузерах або коли вимкнено апаратне прискорення.',
+  webglHintsTitle: 'Що можна зробити:',
+  webglHints: [
+    'Увімкніть апаратне прискорення (Hardware Acceleration) у налаштуваннях браузера та перезапустіть його.',
+    'Оновіть драйвери відеокарти або відкрийте гру в іншому браузері (Chrome, Firefox, Safari, Edge).',
+    'Якщо гра відкрита в хмарному чи віртуальному середовищі без GPU — запустіть її на звичайному комп’ютері або телефоні.',
+  ],
+  webglRetryAction: 'Спробувати ще раз',
   overdriveReady: 'Овердрайв готовий [1 / 2]',
   overdriveCharge: (value, max) => `Заряд ${value}/${max}`,
   echoScanName: 'ЕХО-СКАН 2×2',
@@ -337,7 +354,18 @@ const EN: Dictionary = {
   handoffPlacementBody: 'The previous layout is cloaked. Continue once the next player is ready.',
   handoffContinue: 'Reveal matrix',
   shieldTitle: (playerLabel) => `Switching to ${playerLabel}`,
-  shieldRevealNow: 'Reveal now',
+  shieldBody: 'The opposing fleet is cloaked. Pass control and press the button when you are ready.',
+  shieldRevealNow: 'Ready, start turn',
+  webglTitle: 'WebGL is required to play',
+  webglSummary:
+    'Your browser could not create a 3D WebGL context, so the battle arena cannot render. This often happens in cloud browsers or when hardware acceleration is turned off.',
+  webglHintsTitle: 'What you can try:',
+  webglHints: [
+    'Enable Hardware Acceleration in your browser settings and restart the browser.',
+    'Update your graphics drivers or try another browser (Chrome, Firefox, Safari, or Edge).',
+    'If you are using a cloud or virtual browser without a GPU, open the game on a local computer or phone.',
+  ],
+  webglRetryAction: 'Try again',
   overdriveReady: 'OVERDRIVE charged [1 / 2]',
   overdriveCharge: (value, max) => `Charge ${value}/${max}`,
   echoScanName: 'ECHO SCAN 2×2',

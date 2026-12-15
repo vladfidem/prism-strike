@@ -410,16 +410,16 @@ export class CameraRig {
       if (portrait) {
         out.centerX = 0;
         out.centerY = 0;
-        out.centerZ = 6.8 + 0.35;
-        out.worldW = THREE.MathUtils.lerp(15.0, 13.8, td);
-        out.worldD = THREE.MathUtils.lerp(13.6, 15.8, td);
+        out.centerZ = THREE.MathUtils.lerp(6.8 + 0.35, 6.8 - 0.45, td);
+        out.worldW = THREE.MathUtils.lerp(15.0, 14.4, td);
+        out.worldD = THREE.MathUtils.lerp(13.6, 17.2, td);
         out.extraLift = 0.1;
       } else {
         out.centerX = 7.25;
         out.centerY = 0;
-        out.centerZ = 0.15;
-        out.worldW = THREE.MathUtils.lerp(15.2, 14.2, td);
-        out.worldD = THREE.MathUtils.lerp(13.0, 15.2, td);
+        out.centerZ = THREE.MathUtils.lerp(0.15, -0.55, td);
+        out.worldW = THREE.MathUtils.lerp(15.2, 14.8, td);
+        out.worldD = THREE.MathUtils.lerp(13.0, 16.8, td);
         out.extraLift = 0;
       }
       return out;
@@ -459,9 +459,9 @@ export class CameraRig {
       const biasX = this.turnFocusCurrent * (1.25 + zoomExtra * 1.55) * (1 - td * 0.78);
       out.centerX = biasX;
       out.centerY = 0;
-      out.centerZ = 0.15;
-      out.worldW = THREE.MathUtils.lerp(33.2, 29.6, td);
-      out.worldD = THREE.MathUtils.lerp(15.2, 16.0, td);
+      out.centerZ = THREE.MathUtils.lerp(0.15, -0.45, td);
+      out.worldW = THREE.MathUtils.lerp(33.2, 30.4, td);
+      out.worldD = THREE.MathUtils.lerp(15.2, 17.4, td);
       out.extraLift = 0;
     }
     return out;

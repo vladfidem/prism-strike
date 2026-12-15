@@ -215,6 +215,21 @@ export class TileGrid {
     }
   }
 
+  /** Clears residual shockwaves, rim flashes, and spring bounce velocities on viewer/board swaps. */
+  resetTransientFx(): void {
+    this.waves.length = 0;
+    for (let row = 0; row < BOARD_SIZE; row += 1) {
+      const rowCells = this.cells[row]!;
+      for (let col = 0; col < BOARD_SIZE; col += 1) {
+        const cell = rowCells[col]!;
+        cell.flash = 0;
+        cell.waveY = 0;
+        cell.velocityY = 0;
+        cell.offsetY = cell.targetY;
+      }
+    }
+  }
+
   /** Continuous trampoline radial shockwave across neighboring tiles. */
   applyWaveImpulse(originRow: number, originCol: number, strength: number, radius: number, colorHex: number): void {
     const amp = -Math.min(1.15, Math.max(0.14, strength * 0.1));

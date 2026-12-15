@@ -569,6 +569,11 @@ export class ArenaScene {
     this.enemyBoard.syncScans(params.enemyScans);
     this.enemyBoard.setActiveEmphasis(params.isSelfTurn);
 
+    if (imm) {
+      this.selfBoard.resetTransientFx();
+      this.enemyBoard.resetTransientFx();
+    }
+
     this.cameraRig.setTurnFocus(params.isSelfTurn ? 'enemy' : 'self');
   }
 
@@ -1398,6 +1403,10 @@ export class ArenaScene {
       this.selfBoard.group.position,
       this.enemyBoard.group.position,
       this.reducedMotion,
+      this.selfBoard.getShown(),
+      this.enemyBoard.getShown(),
+      this.placementTray.group.position,
+      this.placementTray.getShown(),
     );
     this.selfBoard.update(this.simTime, simDt, realDt, this.reducedMotion);
     this.enemyBoard.update(this.simTime, simDt, realDt, this.reducedMotion);

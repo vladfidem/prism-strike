@@ -62,6 +62,10 @@ const COLOR_CLEARED_MARK = 0x415e96;
 const COLOR_EMBER_FLAME = 0xff8a3d;
 const COLOR_EMBER_CORE = 0xff3355;
 
+function hologramPlacementKey(r: PlacedResonator): string {
+  return `${r.id}:${r.type}:${r.size}:${r.row},${r.col}:${r.orientation}`;
+}
+
 function createCornerBracketReticle(span: number, colorHex: number): { group: THREE.Group; dispose: () => void } {
   const group = new THREE.Group();
   const half = span / 2;
@@ -395,6 +399,10 @@ export class BoardView {
     return this.group.visible && this.shown > 0.85;
   }
 
+  getShown(): number {
+    return this.shown;
+  }
+
   worldPointForCell(row: number, col: number, yOffset = 0.05): THREE.Vector3 {
     const local = tileLocalPosition(row, col);
     local.y = this.tileGrid.heightAt(row, col) + yOffset;
@@ -448,9 +456,10 @@ export class BoardView {
 
   /** Pre-builds a shattered resonator's EdgesGeometry hologram ahead of beam impact. */
   prepareHologram(resonator: PlacedResonator, colorHex: number): void {
-    if (this.holograms.has(resonator.id) || this.prebuiltHolograms.has(resonator.id)) return;
+    const key = hologramPlacementKey(resonator);
+    if (this.holograms.has(key) || this.prebuiltHolograms.has(key)) return;
     const holo = createShatteredHologram(resonator, colorHex);
-    this.prebuiltHolograms.set(resonator.id, {
+    this.prebuiltHolograms.set(key, {
       data: { ...resonator },
       cells: getResonatorCells(resonator),
       ...holo,
@@ -548,21 +557,22 @@ export class BoardView {
     const sunkKeys = new Set<string>();
 
     for (const r of shattered) {
-      keep.add(r.id);
+      const key = hologramPlacementKey(r);
+      keep.add(key);
       const cells = getResonatorCells(r);
       for (const c of cells) {
         sunkKeys.add(coordKey(c.row, c.col));
       }
-      if (!this.holograms.has(r.id)) {
-        const prebuilt = this.prebuiltHolograms.get(r.id);
+      if (!this.holograms.has(key)) {
+        const prebuilt = this.prebuiltHolograms.get(key);
         if (prebuilt) {
-          this.prebuiltHolograms.delete(r.id);
+          this.prebuiltHolograms.delete(key);
           this.hologramLayer.add(prebuilt.group);
-          this.holograms.set(r.id, prebuilt);
+          this.holograms.set(key, prebuilt);
         } else {
           const holo = createShatteredHologram(r, colorHex);
           this.hologramLayer.add(holo.group);
-          this.holograms.set(r.id, { data: { ...r }, cells, ...holo });
+          this.holograms.set(key, { data: { ...r }, cells, ...holo });
         }
       }
     }
@@ -573,11 +583,11 @@ export class BoardView {
       this.prebuiltHolograms.clear();
     }
 
-    for (const [id, holo] of this.holograms.entries()) {
-      if (!keep.has(id)) {
+    for (const [key, holo] of this.holograms.entries()) {
+      if (!keep.has(key)) {
         this.hologramLayer.remove(holo.group);
         holo.dispose();
-        this.holograms.delete(id);
+        this.holograms.delete(key);
       }
     }
 
@@ -591,6 +601,9 @@ export class BoardView {
           if (isSunk) {
             this.clearCellMarker(cell);
             cell.targetY = 0;
+          } else if (cell.mark === 'hit') {
+            cell.targetY = -0.05;
+            this.createHitEmber(cell);
           }
         }
       }
@@ -603,14 +616,49 @@ export class BoardView {
       for (let col = 0; col < BOARD_SIZE; col += 1) {
         const cell = this.tileGrid.cells[row]![col]!;
         const nextMark = shots[coordKey(row, col)] ?? null;
-        if (cell.mark === nextMark) continue;
-        this.setTileMark(cell, nextMark, immediate);
-        changed = true;
+        if (cell.mark !== nextMark) {
+          this.setTileMark(cell, nextMark, immediate);
+          changed = true;
+          continue;
+        }
+        if (nextMark === 'hit') {
+          if (!cell.sunk) {
+            cell.targetY = -0.05;
+            if (!cell.markerGroup) {
+              this.createHitEmber(cell);
+            } else {
+              this.syncHitEmberLift(cell);
+            }
+          } else if (cell.markerGroup) {
+            this.clearCellMarker(cell);
+            cell.targetY = 0;
+          }
+        }
+        if (immediate) {
+          cell.offsetY = cell.targetY;
+          cell.velocityY = 0;
+        }
       }
     }
-    if (changed) {
+    if (changed || immediate) {
       this.syncInstancedMarkers();
     }
+  }
+
+  /** Clears residual tile ripples/flashes and unused prebuilt holograms when swapping players. */
+  resetTransientFx(): void {
+    this.tileGrid.resetTransientFx();
+    if (this.prebuiltHolograms.size > 0) {
+      for (const prebuilt of this.prebuiltHolograms.values()) prebuilt.dispose();
+      this.prebuiltHolograms.clear();
+    }
+    for (const ember of this.embers.values()) {
+      const cell = this.tileGrid.cells[ember.row]?.[ember.col];
+      if (!cell || !cell.markerGroup) continue;
+      const lift = (cell.markerGroup.userData.lift as number | undefined) ?? 0.025;
+      cell.markerGroup.position.y = cell.offsetY + lift;
+    }
+    this.syncInstancedMarkers();
   }
 
   private clearCellMarker(cell: TileCellState): void {
@@ -664,44 +712,71 @@ export class BoardView {
     }
   }
 
+  private getHitEmberLift(row: number, col: number): number {
+    return this.occupiedCells.has(coordKey(row, col)) ? 0.54 : 0.025;
+  }
+
+  private createHitEmber(cell: TileCellState): void {
+    this.clearCellMarker(cell);
+    const g = new THREE.Group();
+    const lift = this.getHitEmberLift(cell.row, cell.col);
+    g.position.set(cell.baseX, cell.offsetY + cell.waveY + lift, cell.baseZ);
+    g.userData = { lift };
+
+    const flame = new THREE.Mesh(this.emberFlameGeo, this.emberFlameMat);
+    const core = new THREE.Mesh(this.emberCoreGeo, this.emberCoreMat);
+    core.position.y = 0.12;
+    g.add(flame, core);
+    this.markerLayer.add(g);
+    cell.markerGroup = g;
+    this.embers.set(cell.index, {
+      group: g,
+      flame,
+      core,
+      row: cell.row,
+      col: cell.col,
+      seed: Math.random() * 10,
+    });
+  }
+
+  private syncHitEmberLift(cell: TileCellState): void {
+    if (!cell.markerGroup) return;
+    const lift = this.getHitEmberLift(cell.row, cell.col);
+    cell.markerGroup.userData.lift = lift;
+    cell.markerGroup.position.y = cell.offsetY + cell.waveY + lift;
+  }
+
   private setTileMark(cell: TileCellState, mark: ShotMark | null, immediate: boolean): void {
     this.clearCellMarker(cell);
     cell.mark = mark;
 
     if (mark === 'miss') {
       cell.targetY = -0.34;
-      if (immediate) cell.offsetY = -0.34;
-      else cell.velocityY -= 4.8;
+      if (immediate) {
+        cell.offsetY = -0.34;
+        cell.velocityY = 0;
+      } else {
+        cell.velocityY -= 4.8;
+      }
     } else if (mark === 'cleared') {
       cell.targetY = -0.18;
-      if (immediate) cell.offsetY = -0.18;
-      else cell.velocityY -= 2.8;
+      if (immediate) {
+        cell.offsetY = -0.18;
+        cell.velocityY = 0;
+      } else {
+        cell.velocityY -= 2.8;
+      }
     } else if (mark === 'hit') {
       cell.targetY = cell.sunk ? 0 : -0.05;
-      if (immediate) cell.offsetY = cell.targetY;
-      else cell.velocityY -= 6.5;
+      if (immediate) {
+        cell.offsetY = cell.targetY;
+        cell.velocityY = 0;
+      } else {
+        cell.velocityY -= 6.5;
+      }
 
       if (!cell.sunk) {
-        const g = new THREE.Group();
-        const onModule = this.occupiedCells.has(coordKey(cell.row, cell.col));
-        const lift = onModule ? 0.54 : 0.025;
-        g.position.set(cell.baseX, lift, cell.baseZ);
-        g.userData = { lift };
-
-        const flame = new THREE.Mesh(this.emberFlameGeo, this.emberFlameMat);
-        const core = new THREE.Mesh(this.emberCoreGeo, this.emberCoreMat);
-        core.position.y = 0.12;
-        g.add(flame, core);
-        this.markerLayer.add(g);
-        cell.markerGroup = g;
-        this.embers.set(cell.index, {
-          group: g,
-          flame,
-          core,
-          row: cell.row,
-          col: cell.col,
-          seed: Math.random() * 10,
-        });
+        this.createHitEmber(cell);
       }
     } else {
       cell.targetY = 0;

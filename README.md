@@ -1,65 +1,129 @@
-# PRISM STRIKE
+<div align="center">
 
-A kinetic neon **2.5D Three.js** tactical duel inspired by Battleship, featuring crystalline energy resonators, studio-grade procedural Web Audio API synthesis (zero external media assets), 3-tier tactical AI, and authoritative local/online multiplayer (Solo vs Bot, Local Hotseat, LAN Wi-Fi, `ngrok`, and **Cloudflare Workers + Durable Objects**).
+# ⚡ PRISM STRIKE
 
-## Features
+**Kinetic neon 2.5D tactical duel in the browser — built with Three.js, procedural Web Audio, and Cloudflare Durable Objects.**
 
-- **Energy Resonators (10×10 grid, no orthogonal or diagonal contact):**
-  - `TITAN CORE` (4 cells × 1) — translucent glass plasma reactor with pulsing HDR core rod and 3 counter-rotating rings.
-  - `PRISM NODE` (3 cells × 2) — translucent triangular glass prism with glowing edges, live internal laser, and traveling light pulses.
-  - `PULSE CELL` (2 cells × 3) — twin Tesla capacitor towers bridged by live HDR electric arcs.
-  - `SPARK BEACON` (1 cell × 4) — floating translucent octahedral crystal with glowing inner core above a hex emitter pad.
-- **High-FPS HDR Neon Rendering & VFX:**
-  - Dedicated hardware-MSAA `HalfFloat` HDR scene target + DPR-independent 5-level **dual-filter Karis bloom** + single full-resolution composite pass (inline NaN/Inf sanitize, ACES Filmic tone mapping, sRGB, optical vignette, impact chromatic aberration & screen flash).
-  - **Adaptive Quality Presets (`Auto` / `High` / `Medium`):** **Auto** uses a hysteresis DPR resolution governor (up to native **3× Retina** on mobile with ~4.5 Mp tablet/large-screen budget and anti-sawtooth ceiling lock); **High** locks native resolution (up to 3× mobile / 2× desktop); **Medium** lowers particle density and DPR cap for battery/low-end smoothness. Append `?perf=1` to any URL to display the live performance overlay (FPS/Hz, avg/p95 ms, `>34ms` frame count, DPR/buffer size, draw calls, triangles, and governor state).
-  - Dual-`InstancedMesh` 10×10 matrices with **analytical SDF rounded-box neon rims** and **pixel-clamped cylindrical perimeter tubes** (guaranteed minimum pixel thickness with energy conservation — zero shimmer or dashed lines at any zoom/pitch), smoothed deadzone gyroscope parallax, trampoline wave physics, async `compileAsync` shader pre-warming, pre-allocated flash light pool, custom GLSL plasma impact columns, pooled parabolic beams, cached scan badges, pre-built shattered wireframe holograms, budgeted crystal shard bursts, and GPU CSS halftone comic popups.
-- **Tactile Placement, Camera Focus, Zoom & Mobile UX:**
-  - Hybrid **3D physical placement tray** + clickable blueprint chips supporting both drag-and-drop and tap-to-place.
-  - **2-tap touch targeting** on touchscreens (1st tap locks the vertical laser reticle, 2nd tap fires) to prevent accidental misclicks.
-  - Turn-driven camera auto-focus, smooth `1.0×–1.55×` zoom (mouse wheel, 2-finger pinch, `+`/`-`/`0`, HUD controls), portrait-first layout with the enemy target board at the bottom under your thumb, iOS 13+ gyroscope permission request, exit confirmation modal, `ResizeObserver`/`visualViewport` sync, and `webglcontextlost` recovery.
-- **Studio-Grade Procedural Web Audio API (no MP3/WAV files):**
-  - Procedural 2.4s stereo convolution reverb, filtered feedback delay sonar echo bus, `tanh` waveshaper distortion for shatters, inharmonic crystal bells with harmonized 5ths on hit streaks, full UI/Overdrive SFX, and a sample-accurate lookahead synthwave sequencer (bass, drums, and endgame arpeggio accelerating from 92 to 144 BPM).
-- **Game Modes & AI:**
-  - **Solo vs Bot** — 3 difficulty levels (**Cadet**, **Operator**, **Architect**) using a unified no-contact density heatmap solver, OVERDRIVE logic, and a live hunting ghost reticle on your board.
-  - **Local Hotseat** — two players on one device with animated 6-bar neon shutter privacy curtains or **Quick Battle** mode.
-  - **Online / LAN Arena** — authoritative rules (`src/game/engine.mjs`), 4-letter room codes, QR invite links, live opponent ghost reticle, heartbeat `ping`/`pong`, and 25-second `sessionToken` reconnection grace window.
-- **OVERDRIVE (optional in Lobby):** 3 hits charge **ECHO SCAN 2×2** (`[1]`) with persistent 3D scan badges or **RICOCHET BEAM** (`[2]`).
-- **Full Localization:** Ukrainian (`UA`) default + English (`EN`) switcher covering all HUD copy, settings, 3D captions, and combat popups.
+[![Play Live](https://img.shields.io/badge/Play%20Live-prism--strike.workers.dev-00e5ff?style=for-the-badge&logo=cloudflare&logoColor=white)](https://prism-strike.vladfidem.workers.dev)
+[![CI & Deploy](https://github.com/vladfidem/prism-strike/actions/workflows/deploy.yml/badge.svg)](https://github.com/vladfidem/prism-strike/actions/workflows/deploy.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-2.5D%20HDR-000000?logo=threedotjs&logoColor=white)
+![Zero Assets](https://img.shields.io/badge/External%20Media-0%20files-ff2bd6)
+![Languages](https://img.shields.io/badge/UI-UA%20%7C%20EN-12f2ff)
+
+</div>
+
+---
+
+## Overview
+
+**PRISM STRIKE** is a fast, tactile reimagining of Battleship set on twin floating neon matrices. Deploy crystalline energy resonators, charge **OVERDRIVE** abilities through hit streaks, and shatter the opposing shield before yours falls.
+
+Every visual shader, 3D model, sound effect, and synthwave soundtrack track is **100% procedural** — zero external textures, models, or audio files.
+
+---
+
+## Game Modes
+
+| Mode | Description |
+| :--- | :--- |
+| **Solo vs Bot** | 3 difficulty tiers (**Cadet**, **Operator**, **Architect**) powered by a no-contact density heatmap solver, OVERDRIVE usage, and a live hunting ghost reticle on your board. |
+| **Local Hotseat** | Two players on one device with manual-confirm neon shutter privacy curtains — or **Quick Battle** mode with cloaked intact ships for instant turns. |
+| **Online / LAN Arena** | Authoritative multiplayer rooms with 4-letter room codes, QR invite links, native Web Share, live opponent ghost reticle, and a 25-second reconnection grace window. |
+
+---
+
+## Energy Resonators
+
+Placed on a **10×10 matrix** with no orthogonal or diagonal contact:
+
+| Resonator | Size | Qty | Design |
+| :--- | :---: | :---: | :--- |
+| **TITAN CORE** | 4 cells | ×1 | Translucent glass plasma reactor with pulsing HDR core rod and 3 counter-rotating rings |
+| **PRISM NODE** | 3 cells | ×2 | Triangular glass prism with glowing edges, live internal laser, and traveling light pulses |
+| **PULSE CELL** | 2 cells | ×3 | Twin Tesla capacitor towers bridged by live HDR electric arcs |
+| **SPARK BEACON** | 1 cell | ×4 | Floating translucent octahedral crystal with glowing inner core above a hex emitter pad |
+
+---
+
+## OVERDRIVE & Controls
+
+Landing **3 hits** charges **OVERDRIVE** (optional toggle in Lobby):
+- **`[1]` ECHO SCAN 2×2** — scans a 2×2 sector and leaves a persistent 3D count badge (`0`, `1`, `2+`).
+- **`[2]` RICOCHET BEAM** — on hit, automatically arcs onto a random adjacent untouched tile.
+
+| Action | Desktop | Touch / Mobile |
+| :--- | :--- | :--- |
+| Place / Move module | Drag from 3D tray or click | Drag or tap blueprint + tap cell |
+| Rotate module | `R`, `Space`, Right-click, or click module | Tap Rotate or tap placed module |
+| Fire / Aim | Click enemy tile | 1st tap locks reticle, 2nd tap fires |
+| Camera 3D / Top-down | `V` or HUD toggle | HUD toggle |
+| Zoom & Pan | Mouse wheel, `+`/`-`/`0`, Arrow keys | 2-finger pinch & drag |
+| Mute audio | `M` or Settings | Settings |
+
+---
+
+## Technical Highlights
+
+- **HDR 2.5D Rendering Pipeline:** Hardware-MSAA `HalfFloat` render target, DPR-independent 5-level dual-filter Karis bloom, ACES Filmic tone mapping, analytical SDF neon tile rims, pixel-clamped cylindrical perimeter tubes, and a soft-fading cosmic horizon grid around active boards.
+- **Adaptive Performance:** `Auto` / `High` / `Medium` quality presets with a hysteresis DPR governor (up to native 3× Retina on mobile), async shader pre-warming, instanced tile/marker meshes, and a `?perf=1` live telemetry overlay.
+- **Resilient Browser Support:** Graceful localized **WebGL unavailable** fallback screen (with troubleshooting hints), `webglcontextlost` recovery, `ResizeObserver` + `visualViewport` mobile Safari sync, and iOS gyroscope parallax with deadzone filtering.
+- **Procedural Web Audio Engine:** 2.4s stereo convolution reverb, sonar feedback delay, `tanh` shatter distortion, harmonized hit-streak crystal bells, and a sample-accurate lookahead synthwave sequencer (92 → 144 BPM endgame escalation).
+- **Shared Authoritative Engine:** `src/game/engine.mjs` is pure and runtime-agnostic — the browser client, local Node WebSocket server, and Cloudflare Durable Objects all execute the exact same rules.
+
+---
+
+## Project Structure
+
+```text
+src/
+├── app/            # Battle choreography & placement controller
+├── audio/          # Procedural Web Audio synthesizer & sequencer
+├── game/           # Pure authoritative rules (engine.mjs) & 3-tier AI
+├── net/            # WebSocket client with auto-reconnect
+├── scene/          # Three.js arena, boards, resonators, shaders, VFX, post-FX
+├── ui/             # HUD templates, event delegation, WebGL fallback screen
+└── i18n.ts         # Full Ukrainian (UA) & English (EN) localization
+server/             # Local Node.js HTTP + ws LAN hub & production server
+worker/             # Cloudflare Workers entry + PrismRoom Durable Object
+tests/              # Vitest unit & integration test suite
+```
+
+---
 
 ## Getting Started
 
 ```bash
 pnpm install
-pnpm dev
+pnpm dev            # Local Vite dev server + LAN WebSocket hub (0.0.0.0:5173)
 ```
 
-Build and serve the production bundle locally over Wi-Fi:
+### Local Production & Sharing
 
 ```bash
-pnpm build
-pnpm start
+pnpm build          # Typecheck + production Vite build to dist/
+pnpm start          # Serve dist/ + LAN WebSocket hub on 0.0.0.0:3000
+pnpm share          # Serve production build via public ngrok HTTPS tunnel
 ```
 
-Play online via an `ngrok` HTTPS tunnel (requires authenticated `ngrok` CLI):
+### Cloudflare Workers Deployment
+
+`worker/index.mjs` + `wrangler.jsonc` serve static `dist/` assets and run each online room inside a SQLite-backed **Cloudflare Durable Object** (`PrismRoom`, WebSocket Hibernation API):
 
 ```bash
-pnpm share
+npx wrangler login  # One-time auth
+pnpm cf:dev         # Run Worker locally
+pnpm cf:deploy      # Build & deploy to *.workers.dev
 ```
 
-### Deploy Permanently Online — Cloudflare Workers
+Pushes to `main` automatically run `typecheck`, `test`, `build`, and deploy to Cloudflare Workers via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml).
 
-`worker/index.mjs` + `wrangler.jsonc` serve `dist/` and run each online room inside a dedicated **Cloudflare Durable Object** (`PrismRoom`, SQLite-backed, WebSocket Hibernation API) sharing the exact same authoritative `src/game/engine.mjs` and 25-second reconnection window (via Durable Object Alarms):
-
-```bash
-npx wrangler login   # once
-pnpm cf:dev          # test Worker locally
-pnpm cf:deploy       # build & deploy to *.workers.dev
-```
+---
 
 ## Verification
 
 ```bash
-pnpm typecheck
-pnpm test
-pnpm build
+pnpm typecheck      # Strict TypeScript check
+pnpm test           # Run Vitest unit & integration suite
+pnpm build          # Production build check
 ```

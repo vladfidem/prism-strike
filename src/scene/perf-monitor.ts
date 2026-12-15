@@ -1,3 +1,6 @@
+import { DICTIONARIES } from '../i18n';
+import type { QualityPreset } from './quality';
+
 export interface FrameStatsSnapshot {
   sampleCount: number;
   avgMs: number;
@@ -124,13 +127,15 @@ export function isPerfOverlayEnabled(search?: string): boolean {
 }
 
 export interface PerfMetricsInput {
-  dtMs: number;
   dpr: number;
   bufWidth: number;
   bufHeight: number;
   drawCalls: number;
   triangles: number;
   governorLabel: string;
+  msaaSamples: number | null;
+  preset: QualityPreset;
+  idle: boolean;
 }
 
 /**
@@ -142,9 +147,9 @@ export class PerfMonitor {
   readonly enabled: boolean;
 
   private readonly el: HTMLPreElement | null = null;
+  private readonly refresh = new FrameStats(60);
+  private lastRefreshMs: number | null = null;
   private lastPaintMs = 0;
-  private cachedRefreshHz = 60;
-  private framesSinceHzCheck = 0;
 
   constructor(container?: HTMLElement, search?: string) {
     this.stats = new FrameStats(120);
@@ -159,59 +164,37 @@ export class PerfMonitor {
     }
   }
 
-  /** Records a frame interval cheaply (zero allocations) and periodically refreshes cached display Hz. */
-  recordSample(dtMs: number): void {
-    this.stats.record(dtMs);
-    this.framesSinceHzCheck += 1;
-    if (this.framesSinceHzCheck >= 30) {
-      this.framesSinceHzCheck = 0;
-      this.cachedRefreshHz = this.stats.getSnapshot().estimatedRefreshHz;
-    }
+  /** Sample rAF cadence separately so that the idle limit does not affect the Hz estimate. */
+  recordRefresh(nowMs: number): void {
+    if (this.lastRefreshMs !== null) this.refresh.record(nowMs - this.lastRefreshMs);
+    this.lastRefreshMs = nowMs;
   }
 
-  getEstimatedRefreshHz(): number {
-    return this.cachedRefreshHz;
-  }
-
-  paintIfDue(
-    nowMs: number,
-    dpr: number,
-    bufWidth: number,
-    bufHeight: number,
-    drawCalls: number,
-    triangles: number,
-    governorLabel: string,
-  ): void {
+  /** Read renderer metrics and format the overlay at most four times per second. */
+  recordFrame(nowMs: number, dtMs: number, readMetrics: () => PerfMetricsInput): void {
     if (!this.el) return;
+    this.stats.record(dtMs);
     if (nowMs - this.lastPaintMs < 250) return;
     this.lastPaintMs = nowMs;
 
     const s = this.stats.getSnapshot();
-    this.cachedRefreshHz = s.estimatedRefreshHz;
-    this.framesSinceHzCheck = 0;
+    const hz = this.refresh.getSnapshot().estimatedRefreshHz;
+    const { dpr, bufWidth, bufHeight, drawCalls, triangles, governorLabel, msaaSamples, preset, idle } = readMetrics();
+    const t = DICTIONARIES[document.documentElement.lang === 'uk' ? 'uk' : 'en'];
+    const quality = preset === 'auto' ? t.qualityAuto : preset === 'high' ? t.qualityHigh : t.qualityMedium;
+    const aa = msaaSamples === null ? 'AA —' : msaaSamples === 0 ? 'FXAA' : `MSAA ${msaaSamples}×`;
     const triK = triangles >= 1000 ? `${(triangles / 1000).toFixed(1)}k` : String(triangles);
     this.el.textContent =
-      `FPS ${s.fps.toFixed(0)}/${s.estimatedRefreshHz}Hz | AVG ${s.avgMs.toFixed(1)}ms P95 ${s.p95Ms.toFixed(1)}ms >34:${s.longFrames}\n` +
-      `DPR ${dpr.toFixed(2)} (${bufWidth}x${bufHeight}) | DC ${drawCalls} TRI ${triK} | GOV ${governorLabel}`;
-  }
-
-  recordFrame(
-    nowMs: number,
-    dtMs: number,
-    dpr: number,
-    bufWidth: number,
-    bufHeight: number,
-    drawCalls: number,
-    triangles: number,
-    governorLabel: string,
-  ): void {
-    this.recordSample(dtMs);
-    this.paintIfDue(nowMs, dpr, bufWidth, bufHeight, drawCalls, triangles, governorLabel);
+      `FPS ${s.fps.toFixed(0)}/${hz}Hz | AVG ${s.avgMs.toFixed(1)}ms P95 ${s.p95Ms.toFixed(1)}ms >34:${s.longFrames}\n` +
+      `DPR ${dpr.toFixed(2)} (${bufWidth}x${bufHeight}) | DC ${drawCalls} TRI ${triK}\n` +
+      `${quality} · ${idle ? t.perfIdle : t.perfActive} | ${aa} | GOV ${governorLabel}`;
   }
 
   reset(): void {
     this.stats.reset();
-    this.framesSinceHzCheck = 0;
+    this.refresh.reset();
+    this.lastRefreshMs = null;
+    this.lastPaintMs = -Infinity;
   }
 
   dispose(): void {

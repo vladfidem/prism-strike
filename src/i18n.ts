@@ -176,6 +176,8 @@ export interface Dictionary {
   cellsUnit: string;
   ghostLock: string;
   quickBattleBadge: string;
+  perfActive: string;
+  perfIdle: string;
   qualityLabel: string;
   qualityAuto: string;
   qualityHigh: string;
@@ -409,6 +411,8 @@ const UK: Dictionary = {
   cellsUnit: 'кл.',
   ghostLock: 'Приціл суперника на вашому полі',
   quickBattleBadge: 'Щит замасковано',
+  perfActive: 'Активно',
+  perfIdle: 'Очікування',
   qualityLabel: 'Графіка',
   qualityAuto: 'Авто',
   qualityHigh: 'Висока',
@@ -652,6 +656,8 @@ const EN: Dictionary = {
   cellsUnit: 'cells',
   ghostLock: 'Enemy targeting marker active',
   quickBattleBadge: 'Cloak active',
+  perfActive: 'Active',
+  perfIdle: 'Idle',
   qualityLabel: 'Graphics',
   qualityAuto: 'Auto',
   qualityHigh: 'High',

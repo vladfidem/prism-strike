@@ -359,6 +359,11 @@ export class ArenaVfx {
     this.maxShardsPerBurst = Math.max(24, Math.min(MAX_SHARD_POOL, maxShards));
   }
 
+  hasActiveEffects(): boolean {
+    return this.beams.length > 0 || this.rings.length > 0 || this.pillars.length > 0 ||
+      this.scanWaves.length > 0 || this.pendingShatterBursts.length > 0 || this.shardInstanced.count > 0;
+  }
+
   flashLight(position: THREE.Vector3, colorHex: number, peak = 45, duration = 0.38): void {
     let slot = this.flashes[0]!;
     for (let i = 1; i < this.flashes.length; i += 1) {

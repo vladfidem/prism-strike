@@ -226,6 +226,7 @@ const FINAL_COMPOSITE_FRAG = /* glsl */ `
 `;
 
 export interface PostFxRig {
+  readonly msaaSamples: number | null;
   render: () => void;
   spikeAberration: (amount: number) => void;
   flashScreen: (amount: number) => void;
@@ -476,6 +477,7 @@ export function createPostFxRig(
   let fallbackDirectRender = false;
 
   return {
+    get msaaSamples() { return fallbackDirectRender ? null : sceneSamples; },
     render() {
       if (fallbackDirectRender) {
         renderer.setRenderTarget(null);

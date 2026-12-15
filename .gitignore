@@ -3,3 +3,7 @@ dist/
 .DS_Store
 *.log
 coverage/
+.wrangler/
+.env
+.env.*
+.dev.vars

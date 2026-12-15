@@ -194,6 +194,11 @@ export function releaseScanBadgeTexture(label: string): void {
   }
 }
 
+/** Includes prewarmed badges even when neither board has an active scan. */
+export function getCachedScanBadgeTextures(): THREE.CanvasTexture[] {
+  return Array.from(scanBadgeCache.values(), (entry) => entry.texture);
+}
+
 /** Uploads all cached scan badge textures to the GPU (including mipmaps) to avoid first-scan stalls. */
 export function reuploadScanBadgeTextures(renderer: THREE.WebGLRenderer): void {
   if (typeof renderer.initTexture !== 'function') return;

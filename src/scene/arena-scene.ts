@@ -23,6 +23,7 @@ import {
   type TurnFocusSide,
 } from './camera-rig';
 import { createArenaEnvironment, type ArenaEnvironment } from './environment';
+import { releaseSceneResources } from './context-resources';
 import { DragCarrier } from './drag-carrier';
 import { setNeonTubeViewportHeight } from './neon-tube';
 import { setResonatorThemeColors } from './resonator-meshes';
@@ -40,7 +41,7 @@ import { ResolutionGovernor } from './resolution-governor';
 import { TILE_STEP, orientationToYaw } from './resonator-meshes';
 import { warmArenaShaders } from './shader-warmup';
 import { PlacementTray } from './placement-tray';
-import { prewarmScanBadgeTextures, reuploadScanBadgeTextures } from './textures';
+import { getCachedScanBadgeTextures, prewarmScanBadgeTextures, reuploadScanBadgeTextures } from './textures';
 import { ArenaVfx, type PopupTone } from './vfx';
 
 export type { CameraFocusMode, CameraViewMode, TurnFocusSide };
@@ -425,6 +426,7 @@ export class ArenaScene {
     this.perfMonitor.reset();
     this.qualityPreset = preset;
     saveQualityPreset(preset);
+    if (this.contextLost) return; // The restore handler applies the latest preset.
     this.lastNativeDpr = window.devicePixelRatio || 1;
     this.qualityProfile = resolveQualityProfile(preset, {
       viewportWidth: this.width,
@@ -1263,6 +1265,7 @@ export class ArenaScene {
 
   private onResize(): void {
     this.syncVisualViewportVars();
+    if (this.contextLost) return;
     const { w, h } = this.measureContainer();
     const nativeDpr = window.devicePixelRatio || 1;
     const sizeChanged = w !== this.width || h !== this.height;
@@ -1339,6 +1342,9 @@ export class ArenaScene {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
+    this.postFx.dispose();
+    this.environment.releaseEnvMap();
+    releaseSceneResources(this.scene, [...getCachedScanBadgeTextures(), ...this.vfx.getPooledGeometries()]);
   }
 
   private onContextRestored(): void {
@@ -1359,9 +1365,10 @@ export class ArenaScene {
       enabled: this.qualityProfile.adaptive,
     });
     this.currentDpr = pr;
+    this.vfx.setMaxShards(this.qualityProfile.maxShards);
+    this.environment.applyQuality(this.renderer, this.qualityProfile);
     this.environment.rebuildEnvMap(this.renderer);
     reuploadScanBadgeTextures(this.renderer);
-    this.postFx.dispose();
     this.postFx = createPostFxRig(
       this.renderer,
       this.scene,

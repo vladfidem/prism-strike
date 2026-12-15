@@ -3,7 +3,7 @@ import type { ResolvedQualityProfile } from './quality';
 import { createSoftParticleTexture } from './textures';
 
 export interface ArenaEnvironment {
-  envMap: THREE.Texture;
+  releaseEnvMap: () => void;
   horizonGrid: THREE.Mesh;
   bokehPoints: THREE.Points;
   update: (
@@ -23,7 +23,7 @@ export interface ArenaEnvironment {
   dispose: () => void;
 }
 
-function buildNeonStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
+function buildNeonStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
 
@@ -68,7 +68,7 @@ function buildNeonStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   for (const m of mats) m.dispose();
   pmrem.dispose();
 
-  return rt.texture;
+  return rt;
 }
 
 const HORIZON_VERT = /* glsl */ `
@@ -201,7 +201,11 @@ export function createArenaEnvironment(
   profile: ResolvedQualityProfile,
 ): ArenaEnvironment {
   let envMap = buildNeonStudioEnvMap(renderer);
-  scene.environment = envMap;
+  scene.environment = envMap.texture;
+  function releaseEnvMap(): void {
+    scene.environment = null;
+    envMap.dispose();
+  }
   scene.environmentIntensity = 0.72;
 
   const gridGeo = new THREE.PlaneGeometry(148, 148);
@@ -249,9 +253,7 @@ export function createArenaEnvironment(
   const scratchTmp = new THREE.Color();
 
   return {
-    get envMap() {
-      return envMap;
-    },
+    releaseEnvMap,
     horizonGrid,
     bokehPoints,
     update(time, dt, selfBoardPos, enemyBoardPos, reducedMotion, selfShown = 1, enemyShown = 1, trayPos, trayShown = 0) {
@@ -311,14 +313,11 @@ export function createArenaEnvironment(
       colorAttr.needsUpdate = true;
     },
     rebuildEnvMap(r) {
-      const old = envMap;
       envMap = buildNeonStudioEnvMap(r);
-      scene.environment = envMap;
-      old.dispose();
+      scene.environment = envMap.texture;
     },
     dispose() {
-      scene.environment = null;
-      envMap.dispose();
+      releaseEnvMap();
       gridGeo.dispose();
       gridMat.dispose();
       dust.geo.dispose();

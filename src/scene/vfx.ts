@@ -894,6 +894,11 @@ export class ArenaVfx {
     }
   }
 
+  /** These can be resident on the GPU between effects, with no mesh in the scene. */
+  getPooledGeometries(): THREE.BufferGeometry[] {
+    return [this.headGeo, this.columnGeo, this.ringGeo, ...this.beamGeoPool];
+  }
+
   dispose(): void {
     for (const id of this.timers) {
       window.clearTimeout(id);
@@ -917,7 +922,7 @@ export class ArenaVfx {
     }
     this.beams.length = 0;
 
-    for (const geo of this.beamGeoPool) {
+    for (const geo of this.getPooledGeometries()) {
       geo.dispose();
     }
     this.beamGeoPool.length = 0;
@@ -944,11 +949,9 @@ export class ArenaVfx {
     }
     this.scanWaves.length = 0;
 
+    this.shardInstanced.dispose();
     this.shardGeo.dispose();
     this.shardMat.dispose();
-    this.headGeo.dispose();
-    this.columnGeo.dispose();
-    this.ringGeo.dispose();
     this.root.removeFromParent();
   }
 }

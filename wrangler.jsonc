@@ -32,6 +32,14 @@
       "new_sqlite_classes": ["Matchmaker"]
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "prism-strike-db",
+      "database_id": "1ee2f136-0593-4694-a12c-743be25aa5e3",
+      "migrations_dir": "migrations"
+    }
+  ],
   "observability": {
     "enabled": true,
     "traces": {

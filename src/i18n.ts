@@ -26,6 +26,39 @@ export interface Dictionary {
   profileAccuracy: string;
   profileBestCombo: string;
   profileDailyStreak: string;
+  profileTabProfile: string;
+  profileTabDaily: string;
+  profileTabElo: string;
+  nicknameLabel: string;
+  nicknamePlaceholder: string;
+  nicknameSave: string;
+  nicknameSaved: string;
+  nicknameErrorTaken: string;
+  nicknameErrorTooShort: string;
+  nicknameErrorTooLong: string;
+  nicknameErrorInvalid: string;
+  nicknameErrorNetwork: string;
+  syncSectionTitle: string;
+  syncSectionHint: string;
+  syncRevealCode: string;
+  syncCopyCode: string;
+  syncCopied: string;
+  syncInputPlaceholder: string;
+  syncRestoreAction: string;
+  syncRestored: string;
+  syncErrorNotFound: string;
+  syncErrorInvalid: string;
+  leaderboardLoading: string;
+  leaderboardOffline: string;
+  leaderboardDailyEmpty: string;
+  leaderboardEloEmpty: string;
+  leaderboardColPlayer: string;
+  leaderboardColShots: string;
+  leaderboardColAcc: string;
+  leaderboardColElo: string;
+  leaderboardColWins: string;
+  leaderboardYourRank: string;
+  eloDeltaLabel: (delta: number, after: number) => string;
   themesSectionTitle: string;
   themeNames: Record<ArenaThemeId, string>;
   themeUnlockHints: Record<ArenaThemeId, string>;
@@ -191,14 +224,47 @@ const UK: Dictionary = {
   modeDailyDoneBadge: (shots) => `✓ ${shots} пострілів`,
   modeDailyTodayBadge: 'Сьогодні',
   profileButtonLabel: 'Профіль',
-  profileTitle: 'Профіль і теми арени',
+  profileTitle: 'Профіль і рейтинг',
   profileClose: 'Закрити',
-  profileRankLabel: 'Ранг',
+  profileRankLabel: 'Статус',
   profileWins: 'Перемог',
   profileAccuracy: 'Влучність',
   profileBestCombo: 'Макс. серія',
   profileDailyStreak: 'Daily-серія',
-  themesSectionTitle: 'Колірні теми арени',
+  profileTabProfile: 'Профіль',
+  profileTabDaily: 'Daily Top',
+  profileTabElo: 'Онлайн ELO',
+  nicknameLabel: 'Унікальний позивний (для рейтингу)',
+  nicknamePlaceholder: '3–16 символів, напр. NeonFox',
+  nicknameSave: 'Зберегти',
+  nicknameSaved: 'Позивний збережено в хмарі!',
+  nicknameErrorTaken: 'Цей позивний уже зайнятий іншим гравцем.',
+  nicknameErrorTooShort: 'Мінімум 3 символи.',
+  nicknameErrorTooLong: 'Максимум 16 символів.',
+  nicknameErrorInvalid: 'Дозволені літери, цифри, пробіл, _ та -.',
+  nicknameErrorNetwork: 'Немає зв’язку із сервером. Спробуйте пізніше.',
+  syncSectionTitle: 'Перенесення між пристроями',
+  syncSectionHint: 'Скопіюй свій код на цьому пристрої та введи на іншому, щоб перенести ранг, теми й ELO.',
+  syncRevealCode: 'Показати код',
+  syncCopyCode: 'Копіювати код',
+  syncCopied: 'Код скопійовано',
+  syncInputPlaceholder: 'PRSM-XXXX-XXXX',
+  syncRestoreAction: 'Перенести',
+  syncRestored: 'Профіль успішно відновлено!',
+  syncErrorNotFound: 'Профіль із таким кодом не знайдено.',
+  syncErrorInvalid: 'Невірний формат коду (PRSM-XXXX-XXXX).',
+  leaderboardLoading: 'Завантаження рейтингу…',
+  leaderboardOffline: 'Рейтинг недоступний офлайн.',
+  leaderboardDailyEmpty: 'Сьогодні ще ніхто не переміг Daily Prism — стань першим!',
+  leaderboardEloEmpty: 'Поки немає зіграних рейтингових партій.',
+  leaderboardColPlayer: 'Гравець',
+  leaderboardColShots: 'Ходи',
+  leaderboardColAcc: 'Влучн.',
+  leaderboardColElo: 'ELO',
+  leaderboardColWins: 'Онлайн',
+  leaderboardYourRank: 'Ваша позиція',
+  eloDeltaLabel: (delta, after) => `${delta >= 0 ? `+${delta}` : delta} ELO (${after})`,
+  themesSectionTitle: 'Теми арени',
   themeNames: {
     cyber: 'Кібер-ціан',
     solar: 'Сонячний спалах',
@@ -207,16 +273,16 @@ const UK: Dictionary = {
   },
   themeUnlockHints: {
     cyber: 'Доступно одразу',
-    solar: 'Відкриється за 3 перемоги',
-    amethyst: 'Переможи Архітектора або Daily',
-    emerald: 'Зроби серію 4× влучань',
+    solar: 'За 3 перемоги',
+    amethyst: 'Переможи Титана або Daily',
+    emerald: 'Серія 4× влучань',
   },
   themeUnlockedToast: (themeName) => `Відкрито тему арени: ${themeName}!`,
   rankNames: {
-    cadet: 'Кадет',
-    operator: 'Оператор',
-    prism_master: 'Призм-майстер',
-    architect: 'Архітектор',
+    cadet: 'Іскра',
+    operator: 'Імпульс',
+    prism_master: 'Призма',
+    architect: 'Титан',
   },
   shareResultAction: 'Поділитися результатом',
   shareResultCopied: 'Картку скопійовано',
@@ -227,9 +293,9 @@ const UK: Dictionary = {
   dailyBadge: (num) => `DAILY #${num}`,
   botDifficultyLabel: 'Рівень бота',
   botDifficultyName: {
-    cadet: 'Кадет',
-    operator: 'Оператор',
-    architect: 'Архітектор',
+    cadet: 'Іскра',
+    operator: 'Імпульс',
+    architect: 'Титан',
   },
   botDifficultyBlurb: {
     cadet: 'Стріляє навмання, добиває через раз.',
@@ -251,7 +317,7 @@ const UK: Dictionary = {
   privateRoomDivider: 'або приватна кімната',
   matchmakingTitle: 'Пошук суперника…',
   matchmakingHint: 'З’єднуємо з онлайн-чергою. Щойно знайдеться суперник, дуель почнеться миттєво.',
-  matchmakingSlowHint: 'Зараз у черзі тихо. Можеш зачекати або зіграти проти бота-Оператора!',
+  matchmakingSlowHint: 'Зараз у черзі тихо. Можеш зачекати або зіграти проти бота «Імпульс»!',
   matchmakingPlayBot: 'Зіграти з ботом',
   matchmakingCancel: 'Скасувати пошук',
   matchFoundNotice: 'Суперника знайдено!',
@@ -401,13 +467,46 @@ const EN: Dictionary = {
   modeDailyDoneBadge: (shots) => `✓ ${shots} shots`,
   modeDailyTodayBadge: 'Today',
   profileButtonLabel: 'Profile',
-  profileTitle: 'Profile & Arena Themes',
+  profileTitle: 'Profile & Leaderboards',
   profileClose: 'Close',
-  profileRankLabel: 'Rank',
+  profileRankLabel: 'Tier',
   profileWins: 'Wins',
   profileAccuracy: 'Accuracy',
   profileBestCombo: 'Best chain',
   profileDailyStreak: 'Daily streak',
+  profileTabProfile: 'Profile',
+  profileTabDaily: 'Daily Top',
+  profileTabElo: 'Online ELO',
+  nicknameLabel: 'Unique callsign (for leaderboards)',
+  nicknamePlaceholder: '3–16 chars, e.g. NeonFox',
+  nicknameSave: 'Save',
+  nicknameSaved: 'Callsign saved to cloud!',
+  nicknameErrorTaken: 'That callsign is already taken.',
+  nicknameErrorTooShort: 'At least 3 characters required.',
+  nicknameErrorTooLong: 'Maximum 16 characters.',
+  nicknameErrorInvalid: 'Use letters, digits, space, _ or -.',
+  nicknameErrorNetwork: 'Could not reach server. Try again later.',
+  syncSectionTitle: 'Cross-device sync',
+  syncSectionHint: 'Reveal your sync code here and enter it on another device to carry over rank, themes & ELO.',
+  syncRevealCode: 'Show code',
+  syncCopyCode: 'Copy code',
+  syncCopied: 'Code copied',
+  syncInputPlaceholder: 'PRSM-XXXX-XXXX',
+  syncRestoreAction: 'Link',
+  syncRestored: 'Profile synced from cloud!',
+  syncErrorNotFound: 'No profile found for that sync code.',
+  syncErrorInvalid: 'Invalid code format (PRSM-XXXX-XXXX).',
+  leaderboardLoading: 'Loading leaderboard…',
+  leaderboardOffline: 'Leaderboard unavailable offline.',
+  leaderboardDailyEmpty: 'No one has beaten today’s Daily Prism yet — be the first!',
+  leaderboardEloEmpty: 'No rated online matches recorded yet.',
+  leaderboardColPlayer: 'Player',
+  leaderboardColShots: 'Shots',
+  leaderboardColAcc: 'Acc.',
+  leaderboardColElo: 'ELO',
+  leaderboardColWins: 'Online',
+  leaderboardYourRank: 'Your rank',
+  eloDeltaLabel: (delta, after) => `${delta >= 0 ? `+${delta}` : delta} ELO (${after})`,
   themesSectionTitle: 'Arena themes',
   themeNames: {
     cyber: 'Cyber Cyan',
@@ -416,17 +515,17 @@ const EN: Dictionary = {
     emerald: 'Emerald Matrix',
   },
   themeUnlockHints: {
-    cyber: 'Unlocked by default',
-    solar: 'Unlock with 3 wins',
-    amethyst: 'Beat Architect or a Daily',
-    emerald: 'Reach a 4× hit chain',
+    cyber: 'Unlocked',
+    solar: '3 wins',
+    amethyst: 'Beat Titan or Daily',
+    emerald: '4× hit chain',
   },
   themeUnlockedToast: (themeName) => `Unlocked arena theme: ${themeName}!`,
   rankNames: {
-    cadet: 'Cadet',
-    operator: 'Operator',
-    prism_master: 'Prism Master',
-    architect: 'Architect',
+    cadet: 'Spark',
+    operator: 'Pulse',
+    prism_master: 'Prism',
+    architect: 'Titan',
   },
   shareResultAction: 'Share result',
   shareResultCopied: 'Result card copied',
@@ -435,11 +534,11 @@ const EN: Dictionary = {
   shareCardShotsUnit: 'shots',
   shareCardComboUnit: 'chain',
   dailyBadge: (num) => `DAILY #${num}`,
-  botDifficultyLabel: 'Bot level',
+  botDifficultyLabel: 'Bot tier',
   botDifficultyName: {
-    cadet: 'Cadet',
-    operator: 'Operator',
-    architect: 'Architect',
+    cadet: 'Spark',
+    operator: 'Pulse',
+    architect: 'Titan',
   },
   botDifficultyBlurb: {
     cadet: 'Fires mostly at random, follows hits occasionally.',
@@ -461,7 +560,7 @@ const EN: Dictionary = {
   privateRoomDivider: 'or private room',
   matchmakingTitle: 'Searching for opponent…',
   matchmakingHint: 'Connected to the online queue. Your duel will start as soon as a match is found.',
-  matchmakingSlowHint: 'The queue is quiet right now. Keep waiting or jump into a match vs Operator bot!',
+  matchmakingSlowHint: 'The queue is quiet right now. Keep waiting or jump into a match vs Pulse bot!',
   matchmakingPlayBot: 'Play vs Bot',
   matchmakingCancel: 'Cancel search',
   matchFoundNotice: 'Opponent found!',

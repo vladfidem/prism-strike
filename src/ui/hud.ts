@@ -4,6 +4,7 @@ import type {
   GameMode,
   Orientation,
   PlacedResonator,
+  QuickEmoteId,
   ResonatorType,
 } from '../game/engine.mjs';
 import { DICTIONARIES, type Locale } from '../i18n';
@@ -12,9 +13,12 @@ import type { BoardSide, TargetTool } from '../scene/board-view';
 import { MAX_ZOOM, MIN_ZOOM, type CameraViewMode } from '../scene/camera-rig';
 import type { QualityPreset } from '../scene/quality';
 import {
+  formatMatchmakingElapsed,
+  formatTurnTimer,
   formatZoomLabel,
   renderBattleScreen,
   renderHandoffScreen,
+  renderLanMatchmakingBody,
   renderLanSetupBody,
   renderLanWaitingBody,
   renderLobbyBody,
@@ -22,7 +26,15 @@ import {
   renderUtilities,
 } from './hud-templates';
 
-export type ScreenKind = 'lobby' | 'lan-setup' | 'lan-waiting' | 'placement' | 'handoff' | 'battle' | 'finished';
+export type ScreenKind =
+  | 'lobby'
+  | 'lan-setup'
+  | 'lan-matchmaking'
+  | 'lan-waiting'
+  | 'placement'
+  | 'handoff'
+  | 'battle'
+  | 'finished';
 
 export interface HudSnapshot {
   screen: ScreenKind;
@@ -64,6 +76,14 @@ export interface HudSnapshot {
   waitingRematch: boolean;
   peerDisconnected: boolean;
   peerLeftOpenRoom: boolean;
+  matchmakingElapsedSec: number;
+  matchmakingSlow: boolean;
+  turnSecondsLeft: number | null;
+  turnNotice: string | null;
+  forfeitOutcome: 'won' | 'lost' | null;
+  emotePopoverOpen: boolean;
+  emoteCooldownActive: boolean;
+  activeEmote: { side: 'self' | 'enemy'; text: string; key: number } | null;
 }
 
 export interface HudActions {
@@ -90,9 +110,14 @@ export interface HudActions {
   onToggleQuickBattle: (enabled: boolean) => void;
   onLanCreate: () => void;
   onLanJoin: (code: string) => void;
+  onQuickMatch: () => void;
+  onCancelQuickMatch: () => void;
+  onMatchmakingFallbackBot: () => void;
   onJoinCodeInput: (value: string) => void;
   onCopyInvite: () => void;
   onShareInvite: () => void;
+  onToggleEmotes: () => void;
+  onSendEmote: (emoteId: QuickEmoteId) => void;
   onSelectBlueprint: (type: ResonatorType) => void;
   onDragBlueprintStart: (type: ResonatorType) => void;
   onRotate: () => void;
@@ -108,6 +133,8 @@ export interface HudActions {
 export class HudView {
   private lastHtml = '';
   private patchedZoom: number | null = null;
+  private patchedTurnSeconds: number | null | undefined = undefined;
+  private patchedQueueSeconds: number | null = null;
   private pendingBlueprintDrag: { type: ResonatorType; pointerId: number; x: number; y: number } | null = null;
 
   constructor(
@@ -149,6 +176,30 @@ export class HudView {
     }
   }
 
+  /** Targeted DOM patch for online battle turn countdown without rebuilding the HUD. */
+  patchTurnTimer(secondsLeft: number | null): void {
+    this.patchedTurnSeconds = secondsLeft;
+    const badge = this.root.querySelector<HTMLElement>('[data-turn-timer]');
+    if (!badge) return;
+    if (secondsLeft === null) {
+      badge.textContent = '';
+      badge.classList.add('is-hidden');
+      badge.classList.remove('is-urgent');
+      return;
+    }
+    badge.textContent = formatTurnTimer(secondsLeft);
+    badge.classList.remove('is-hidden');
+    badge.classList.toggle('is-urgent', secondsLeft <= 8);
+  }
+
+  /** Targeted DOM patch for matchmaking queue elapsed time without rebuilding the HUD. */
+  patchMatchmakingTimer(elapsedSec: number): void {
+    this.patchedQueueSeconds = elapsedSec;
+    const el = this.root.querySelector<HTMLElement>('[data-queue-timer]');
+    if (!el) return;
+    el.textContent = formatMatchmakingElapsed(elapsedSec);
+  }
+
   render(snap: HudSnapshot): void {
     const t = DICTIONARIES[snap.locale];
 
@@ -161,7 +212,12 @@ export class HudView {
     const selStart = keepJoinFocus ? activeEl.selectionStart : null;
 
     let nextHtml: string;
-    if (snap.screen === 'lobby' || snap.screen === 'lan-setup' || snap.screen === 'lan-waiting') {
+    if (
+      snap.screen === 'lobby' ||
+      snap.screen === 'lan-setup' ||
+      snap.screen === 'lan-matchmaking' ||
+      snap.screen === 'lan-waiting'
+    ) {
       nextHtml = `
         <header class="top-bar top-bar--lobby">
           ${renderUtilities(snap, t, { includeLeave: false, includeZoomInline: false, showDirectLang: true })}
@@ -170,6 +226,7 @@ export class HudView {
           <h1 class="brand-title">PRISM STRIKE</h1>
           ${snap.screen === 'lobby' ? renderLobbyBody(snap, t) : ''}
           ${snap.screen === 'lan-setup' ? renderLanSetupBody(snap, t) : ''}
+          ${snap.screen === 'lan-matchmaking' ? renderLanMatchmakingBody(snap, t) : ''}
           ${snap.screen === 'lan-waiting' ? renderLanWaitingBody(snap, t) : ''}
         </main>
         <div></div>
@@ -186,11 +243,19 @@ export class HudView {
       if (this.patchedZoom !== null && this.patchedZoom !== snap.zoom) {
         this.patchZoom(snap.zoom);
       }
+      if (this.patchedTurnSeconds !== undefined && this.patchedTurnSeconds !== snap.turnSecondsLeft) {
+        this.patchTurnTimer(snap.turnSecondsLeft);
+      }
+      if (this.patchedQueueSeconds !== null && this.patchedQueueSeconds !== snap.matchmakingElapsedSec) {
+        this.patchMatchmakingTimer(snap.matchmakingElapsedSec);
+      }
       return;
     }
 
     this.lastHtml = nextHtml;
     this.patchedZoom = snap.zoom;
+    this.patchedTurnSeconds = snap.turnSecondsLeft;
+    this.patchedQueueSeconds = snap.matchmakingElapsedSec;
     this.root.innerHTML = nextHtml;
 
     if (keepJoinFocus) {
@@ -205,7 +270,7 @@ export class HudView {
   private onWindowPointerDown = (e: PointerEvent): void => {
     const target = e.target;
     if (!(target instanceof Element)) return;
-    if (target.closest('.settings-anchor, .status-anchor')) return;
+    if (target.closest('.settings-anchor, .status-anchor, .emote-anchor')) return;
     this.actions.onClosePopovers();
   };
 
@@ -217,9 +282,15 @@ export class HudView {
       return;
     }
     const btn = target.closest<HTMLElement>(
-      '[data-action], [data-blueprint], [data-tool], [data-set-locale], [data-set-quality], [data-set-camera-view], [data-set-bot-difficulty]',
+      '[data-action], [data-blueprint], [data-tool], [data-emote], [data-set-locale], [data-set-quality], [data-set-camera-view], [data-set-bot-difficulty]',
     );
     if (!btn) return;
+
+    const emoteId = btn.dataset.emote as QuickEmoteId | undefined;
+    if (emoteId === 'gg' || emoteId === 'nice' || emoteId === 'incoming' || emoteId === 'rematch') {
+      this.actions.onSendEmote(emoteId);
+      return;
+    }
 
     const setBotDiff = btn.dataset.setBotDifficulty as BotDifficulty | undefined;
     if (setBotDiff === 'cadet' || setBotDiff === 'operator' || setBotDiff === 'architect') {
@@ -296,6 +367,18 @@ export class HudView {
           break;
         case 'lan-create':
           this.actions.onLanCreate();
+          break;
+        case 'quick-match':
+          this.actions.onQuickMatch();
+          break;
+        case 'cancel-quick-match':
+          this.actions.onCancelQuickMatch();
+          break;
+        case 'matchmaking-bot':
+          this.actions.onMatchmakingFallbackBot();
+          break;
+        case 'toggle-emotes':
+          this.actions.onToggleEmotes();
           break;
         case 'copy-invite':
           this.actions.onCopyInvite();

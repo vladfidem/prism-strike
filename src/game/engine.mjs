@@ -1,6 +1,7 @@
 export const BOARD_SIZE = 10;
 export const OVERDRIVE_MAX = 3;
 export const TOTAL_SEGMENTS = 20;
+export const QUICK_EMOTES = Object.freeze(['gg', 'nice', 'incoming', 'rematch']);
 
 export const RESONATOR_CATALOG = Object.freeze([
   Object.freeze({ type: 'titan', name: 'TITAN CORE', size: 4, count: 1 }),
@@ -457,6 +458,33 @@ export function performAction(state, playerIndex, action, rng = Math.random) {
     overdrive: attacker.overdrive,
     combo: attacker.combo,
   };
+}
+
+export function pickAutoShotCoord(board, rng = Math.random) {
+  const candidates = [];
+  for (let row = 0; row < BOARD_SIZE; row += 1) {
+    for (let col = 0; col < BOARD_SIZE; col += 1) {
+      if (board.shots[coordKey(row, col)] === undefined) {
+        candidates.push({ row, col });
+      }
+    }
+  }
+  if (candidates.length === 0) return null;
+  const idx = Math.floor(rng() * candidates.length);
+  return candidates[idx] ?? candidates[0];
+}
+
+export function forfeitMatch(state, losingPlayerIndex) {
+  if (state.phase === 'finished') {
+    return { ok: false, reason: 'already-finished' };
+  }
+  if (losingPlayerIndex !== 0 && losingPlayerIndex !== 1) {
+    return { ok: false, reason: 'invalid-player' };
+  }
+  const winner = losingPlayerIndex === 0 ? 1 : 0;
+  state.phase = 'finished';
+  state.winner = winner;
+  return { ok: true, winner, forfeitedBy: losingPlayerIndex };
 }
 
 export function summarizeFleetStatus(board) {

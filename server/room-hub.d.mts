@@ -4,6 +4,8 @@ import type net from 'node:net';
 export interface LanHubOptions {
   heartbeatMs?: number;
   reconnectGraceMs?: number;
+  turnTimeMs?: number;
+  emoteCooldownMs?: number;
   getPublicUrl?: () => string;
 }
 

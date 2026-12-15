@@ -1,8 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   BOARD_SIZE,
+  QUICK_EMOTES,
   createMatchState,
+  forfeitMatch,
   performAction,
+  pickAutoShotCoord,
   setPlayerFleet,
   toClientView,
 } from '../src/game/engine.mjs';
@@ -11,6 +14,9 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const MAX_MSG_BYTES = 64 * 1024;
 export const RECONNECT_GRACE_MS = 25_000;
 export const IDLE_ROOM_TTL_MS = 15 * 60_000;
+export const TURN_TIME_MS = 30_000;
+export const MAX_CONSECUTIVE_TIMEOUTS = 2;
+export const EMOTE_COOLDOWN_MS = 2_500;
 
 export function computeNextAlarmTime(room) {
   const candidates = [];
@@ -19,11 +25,27 @@ export function computeNextAlarmTime(room) {
       if (typeof d === 'number') candidates.push(d);
     }
   }
+  if (typeof room?.turnDeadlineAt === 'number') {
+    candidates.push(room.turnDeadlineAt);
+  }
   if (typeof room?.idleExpiresAt === 'number') {
     candidates.push(room.idleExpiresAt);
   }
   if (candidates.length === 0) return null;
   return Math.min(...candidates);
+}
+
+function getTurnTimerFields(room, now = Date.now()) {
+  if (room?.match?.phase === 'battle' && typeof room.turnDeadlineAt === 'number') {
+    return {
+      turnRemainingMs: Math.max(0, room.turnDeadlineAt - now),
+      turnDurationMs: TURN_TIME_MS,
+    };
+  }
+  return {
+    turnRemainingMs: null,
+    turnDurationMs: TURN_TIME_MS,
+  };
 }
 
 function jsonResponse(data, init = {}) {
@@ -100,6 +122,12 @@ export default {
         }
         return new Response('No free room codes', { status: 503 });
       }
+      if (action === 'quickmatch') {
+        const overdriveEnabled = url.searchParams.get('overdrive') === '1';
+        const queueName = overdriveEnabled ? 'overdrive' : 'classic';
+        const stub = env.MATCHMAKER.getByName(queueName);
+        return stub.fetch(request);
+      }
       if (action === 'join' || action === 'resume') {
         const code = (url.searchParams.get('code') ?? '')
           .trim()
@@ -126,6 +154,8 @@ export default {
  * pure game engine (src/game/engine.mjs) as the Node server.
  */
 export class PrismRoom extends DurableObject {
+  lastEmoteAt = [0, 0];
+
   async loadRoom() {
     return (await this.ctx.storage.get('room')) ?? null;
   }
@@ -156,6 +186,7 @@ export class PrismRoom extends DurableObject {
 
   broadcastState(room) {
     const count = this.connectedCount();
+    const timer = getTurnTimerFields(room);
     for (const idx of [0, 1]) {
       const sock = this.playerSocket(idx);
       if (!sock) continue;
@@ -164,6 +195,7 @@ export class PrismRoom extends DurableObject {
         code: room.code,
         connectedCount: count,
         state: toClientView(room.match, idx),
+        ...timer,
       });
     }
   }
@@ -188,6 +220,30 @@ export class PrismRoom extends DurableObject {
 
     let room = await this.loadRoom();
 
+    // Internal Matchmaker initialization: pre-provisions both session tokens with a 25s connect window
+    if (request.method === 'POST' && url.pathname === '/init') {
+      if (room && (this.playerSocket(0) || this.playerSocket(1) || room.disconnectDeadlines.some((d) => typeof d === 'number'))) {
+        return new Response('Room already active', { status: 409 });
+      }
+      const overdriveEnabled = url.searchParams.get('overdrive') === '1';
+      const now = Date.now();
+      const tok0 = generateSessionToken();
+      const tok1 = generateSessionToken();
+      room = {
+        code,
+        tokens: [tok0, tok1],
+        disconnectDeadlines: [now + RECONNECT_GRACE_MS, now + RECONNECT_GRACE_MS],
+        rematch: [false, false],
+        consecutiveTimeouts: [0, 0],
+        turnDeadlineAt: null,
+        idleExpiresAt: now + IDLE_ROOM_TTL_MS,
+        match: createMatchState({ mode: 'lan', overdriveEnabled, quickBattle: false }),
+      };
+      await this.saveRoom(room);
+      await this.scheduleNextDeadlineAlarm(room);
+      return jsonResponse({ code, tokens: [tok0, tok1], overdriveEnabled });
+    }
+
     if (action === 'create') {
       if (room && (this.playerSocket(0) || this.playerSocket(1))) {
         return new Response('Room already active', { status: 409 });
@@ -199,6 +255,8 @@ export class PrismRoom extends DurableObject {
         tokens: [token, null],
         disconnectDeadlines: [null, null],
         rematch: [false, false],
+        consecutiveTimeouts: [0, 0],
+        turnDeadlineAt: null,
         idleExpiresAt: Date.now() + IDLE_ROOM_TTL_MS,
         match: createMatchState({ mode: 'lan', overdriveEnabled, quickBattle: false }),
       };
@@ -256,12 +314,18 @@ export class PrismRoom extends DurableObject {
       room.tokens[openSlot] = token;
       room.disconnectDeadlines[openSlot] = null;
       room.rematch = [false, false];
+      if (!Array.isArray(room.consecutiveTimeouts)) room.consecutiveTimeouts = [0, 0];
+      room.consecutiveTimeouts[openSlot] = 0;
       this.touchIdleExpiry(room);
-      await this.saveRoom(room);
-      await this.scheduleNextDeadlineAlarm(room);
 
       this.ctx.acceptWebSocket(server, [`p${openSlot}`]);
       const count = this.connectedCount();
+      if (room.match.phase === 'battle' && count === 2 && typeof room.turnDeadlineAt !== 'number') {
+        room.turnDeadlineAt = Date.now() + TURN_TIME_MS;
+      }
+      await this.saveRoom(room);
+      await this.scheduleNextDeadlineAlarm(room);
+
       sendJson(server, {
         type: 'room_joined',
         code: room.code,
@@ -294,11 +358,15 @@ export class PrismRoom extends DurableObject {
       }
       room.disconnectDeadlines[slot] = null;
       this.touchIdleExpiry(room);
-      await this.saveRoom(room);
-      await this.scheduleNextDeadlineAlarm(room);
 
       this.ctx.acceptWebSocket(server, [`p${slot}`]);
       const count = this.connectedCount();
+      if (room.match.phase === 'battle' && count === 2 && typeof room.turnDeadlineAt !== 'number') {
+        room.turnDeadlineAt = Date.now() + TURN_TIME_MS;
+      }
+      await this.saveRoom(room);
+      await this.scheduleNextDeadlineAlarm(room);
+
       sendJson(server, {
         type: 'room_resumed',
         code: room.code,
@@ -316,6 +384,7 @@ export class PrismRoom extends DurableObject {
         code: room.code,
         connectedCount: count,
         state: toClientView(room.match, slot),
+        ...getTurnTimerFields(room),
       });
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -360,6 +429,10 @@ export class PrismRoom extends DurableObject {
         sendJson(ws, { type: 'error', reason: res.reason });
         return;
       }
+      if (res.started) {
+        room.consecutiveTimeouts = [0, 0];
+        room.turnDeadlineAt = Date.now() + TURN_TIME_MS;
+      }
       this.touchIdleExpiry(room);
       await this.saveRoom(room);
       await this.scheduleNextDeadlineAlarm(room);
@@ -377,10 +450,14 @@ export class PrismRoom extends DurableObject {
         sendJson(ws, { type: 'error', reason: result.reason });
         return;
       }
+      if (!Array.isArray(room.consecutiveTimeouts)) room.consecutiveTimeouts = [0, 0];
+      room.consecutiveTimeouts[slot] = 0;
+      room.turnDeadlineAt = room.match.phase === 'battle' ? Date.now() + TURN_TIME_MS : null;
       this.touchIdleExpiry(room);
       await this.saveRoom(room);
       await this.scheduleNextDeadlineAlarm(room);
       if (peer) sendJson(peer, { type: 'ghost_cursor', coord: null });
+      const timer = getTurnTimerFields(room);
       for (const idx of [0, 1]) {
         const sock = this.playerSocket(idx);
         if (!sock) continue;
@@ -389,6 +466,25 @@ export class PrismRoom extends DurableObject {
           code: room.code,
           result,
           state: toClientView(room.match, idx),
+          ...timer,
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'emote') {
+      if (typeof msg.emoteId !== 'string' || !QUICK_EMOTES.includes(msg.emoteId)) return;
+      const now = Date.now();
+      if (now - this.lastEmoteAt[slot] < EMOTE_COOLDOWN_MS) return;
+      this.lastEmoteAt[slot] = now;
+      for (const idx of [0, 1]) {
+        const sock = this.playerSocket(idx);
+        if (!sock) continue;
+        sendJson(sock, {
+          type: 'emote',
+          code: room.code,
+          emoteId: msg.emoteId,
+          fromPlayer: slot,
         });
       }
       return;
@@ -417,6 +513,8 @@ export class PrismRoom extends DurableObject {
       room.rematch[slot] = true;
       if (room.rematch[0] && room.rematch[1]) {
         room.rematch = [false, false];
+        room.consecutiveTimeouts = [0, 0];
+        room.turnDeadlineAt = null;
         room.match = createMatchState({
           mode: 'lan',
           overdriveEnabled: room.match.config.overdriveEnabled,
@@ -446,6 +544,7 @@ export class PrismRoom extends DurableObject {
     room.tokens[slot] = null;
     room.disconnectDeadlines[slot] = null;
     room.rematch[slot] = false;
+    room.turnDeadlineAt = null;
     const peer = this.playerSocket(slot === 0 ? 1 : 0);
     if (peer) {
       sendJson(peer, { type: 'ghost_cursor', coord: null });
@@ -472,6 +571,7 @@ export class PrismRoom extends DurableObject {
 
     room.rematch[slot] = false;
     room.disconnectDeadlines[slot] = Date.now() + RECONNECT_GRACE_MS;
+    room.turnDeadlineAt = null;
     await this.saveRoom(room);
     await this.scheduleNextDeadlineAlarm(room);
 
@@ -519,6 +619,65 @@ export class PrismRoom extends DurableObject {
       return;
     }
 
+    if (
+      room.match?.phase === 'battle' &&
+      typeof room.turnDeadlineAt === 'number' &&
+      room.turnDeadlineAt <= now
+    ) {
+      if (this.connectedCount() < 2) {
+        room.turnDeadlineAt = null;
+        changed = true;
+      } else {
+        const activeSlot = room.match.activePlayer;
+        if (!Array.isArray(room.consecutiveTimeouts)) room.consecutiveTimeouts = [0, 0];
+        room.consecutiveTimeouts[activeSlot] += 1;
+        changed = true;
+
+        if (room.consecutiveTimeouts[activeSlot] >= MAX_CONSECUTIVE_TIMEOUTS) {
+          forfeitMatch(room.match, activeSlot);
+          room.turnDeadlineAt = null;
+          this.touchIdleExpiry(room);
+          for (const idx of [0, 1]) {
+            const sock = this.playerSocket(idx);
+            if (!sock) continue;
+            sendJson(sock, {
+              type: 'turn_timeout',
+              code: room.code,
+              playerIndex: activeSlot,
+              forfeited: true,
+              state: toClientView(room.match, idx),
+              turnRemainingMs: null,
+              turnDurationMs: TURN_TIME_MS,
+            });
+          }
+        } else {
+          const defenderSlot = activeSlot === 0 ? 1 : 0;
+          const coord = pickAutoShotCoord(room.match.players[defenderSlot].board);
+          const result = coord
+            ? performAction(room.match, activeSlot, { kind: 'fire', row: coord.row, col: coord.col })
+            : { ok: false };
+          room.turnDeadlineAt = room.match.phase === 'battle' ? now + TURN_TIME_MS : null;
+          this.touchIdleExpiry(room);
+          if (result.ok) {
+            const timer = getTurnTimerFields(room, now);
+            for (const idx of [0, 1]) {
+              const sock = this.playerSocket(idx);
+              if (!sock) continue;
+              sendJson(sock, { type: 'ghost_cursor', coord: null });
+              sendJson(sock, {
+                type: 'action_resolved',
+                code: room.code,
+                result,
+                autoFired: true,
+                state: toClientView(room.match, idx),
+                ...timer,
+              });
+            }
+          }
+        }
+      }
+    }
+
     if (typeof room.idleExpiresAt === 'number' && room.idleExpiresAt <= now) {
       for (const slot of [0, 1]) {
         const sock = this.playerSocket(slot);
@@ -538,5 +697,134 @@ export class PrismRoom extends DurableObject {
       await this.saveRoom(room);
     }
     await this.scheduleNextDeadlineAlarm(room);
+  }
+}
+
+/**
+ * Global Quick Matchmaking queue Durable Object (one instance per rule set: classic / overdrive).
+ * Pairs two waiting WebSockets, pre-initializes a PrismRoom with two session tokens, and hands both
+ * clients their room code + token so they connect immediately with zero create/join race.
+ */
+export class Matchmaker extends DurableObject {
+  async fetch(request) {
+    const url = new URL(request.url);
+    const overdriveEnabled = url.searchParams.get('overdrive') === '1';
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    const existing = this.ctx.getWebSockets('waiting');
+    let matchedPeer = null;
+    for (const candidate of existing) {
+      if (candidate.readyState === 1 || candidate.readyState === undefined) {
+        matchedPeer = candidate;
+        break;
+      }
+    }
+
+    if (matchedPeer) {
+      this.ctx.acceptWebSocket(server, ['matched']);
+      let initData = null;
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const code = generateRoomCode();
+        const stub = this.env.ROOMS.getByName(code);
+        const res = await stub.fetch(
+          new Request(`https://room.internal/init?code=${code}&overdrive=${overdriveEnabled ? '1' : '0'}`, {
+            method: 'POST',
+          }),
+        );
+        if (res.ok) {
+          initData = await res.json();
+          break;
+        }
+      }
+
+      if (!initData) {
+        sendJson(server, { type: 'error', reason: 'matchmaking-unavailable' });
+        try {
+          server.close(1011, 'matchmaking-unavailable');
+        } catch {
+          // Ignore
+        }
+        return new Response(null, { status: 101, webSocket: client });
+      }
+
+      const { code, tokens } = initData;
+      let peerDelivered = false;
+      try {
+        matchedPeer.send(
+          JSON.stringify({
+            type: 'match_found',
+            code,
+            token: tokens[0],
+            playerIndex: 0,
+            overdriveEnabled,
+          }),
+        );
+        peerDelivered = true;
+        matchedPeer.close(1000, 'matched');
+      } catch {
+        // Peer socket dropped just before match delivery
+      }
+
+      if (!peerDelivered) {
+        // Fall back to waiting if the stale peer couldn't receive match_found
+        sendJson(server, { type: 'error', reason: 'match-retry' });
+        try {
+          server.close(1012, 'match-retry');
+        } catch {
+          // Ignore
+        }
+        return new Response(null, { status: 101, webSocket: client });
+      }
+
+      sendJson(server, {
+        type: 'match_found',
+        code,
+        token: tokens[1],
+        playerIndex: 1,
+        overdriveEnabled,
+      });
+      try {
+        server.close(1000, 'matched');
+      } catch {
+        // Ignore
+      }
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    this.ctx.acceptWebSocket(server, ['waiting']);
+    sendJson(server, { type: 'queue_waiting', overdriveEnabled });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, raw) {
+    if (typeof raw !== 'string' || raw.length > 4096) return;
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg.type !== 'string') return;
+    if (msg.type === 'ping') {
+      sendJson(ws, { type: 'pong', ts: typeof msg.ts === 'number' ? msg.ts : Date.now() });
+      return;
+    }
+    if (msg.type === 'cancel_queue' || msg.type === 'leave') {
+      try {
+        ws.close(1000, 'cancelled');
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  async webSocketClose() {
+    // Hibernation API automatically removes closed sockets from getWebSockets('waiting')
+  }
+
+  async webSocketError() {
+    // Ignore errored queue socket
   }
 }

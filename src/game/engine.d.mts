@@ -4,6 +4,7 @@ export type GameMode = 'ai' | 'hotseat' | 'lan';
 export type MatchPhase = 'placement' | 'battle' | 'finished';
 export type ShotMark = 'hit' | 'miss' | 'cleared';
 export type PlayerIndex = 0 | 1;
+export type QuickEmoteId = 'gg' | 'nice' | 'incoming' | 'rematch';
 
 export interface ResonatorSpec {
   readonly type: ResonatorType;
@@ -154,6 +155,7 @@ export interface ClientMatchView {
 export const BOARD_SIZE: number;
 export const OVERDRIVE_MAX: number;
 export const TOTAL_SEGMENTS: number;
+export const QUICK_EMOTES: readonly QuickEmoteId[];
 export const RESONATOR_CATALOG: readonly ResonatorSpec[];
 
 export function coordKey(row: number, col: number): string;
@@ -184,6 +186,11 @@ export function performAction(
   action: TurnAction,
   rng?: () => number,
 ): ActionResult;
+export function pickAutoShotCoord(board: BoardState, rng?: () => number): GridCoord | null;
+export function forfeitMatch(
+  state: MatchState,
+  losingPlayerIndex: PlayerIndex,
+): { ok: true; winner: PlayerIndex; forfeitedBy: PlayerIndex } | { ok: false; reason: string };
 export function summarizeFleetStatus(board: BoardState): FleetStatusEntry[];
 export function getTensionLevel(state: MatchState): number;
 export function toClientView(

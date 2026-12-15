@@ -430,9 +430,10 @@ export class CameraRig {
     if (this.focusMode === 'lobby') {
       // Shift desktop look target left so BOTH level showcase boards sit cleanly to the right of the left lobby panel
       if (portrait) {
+        // Shift look target toward +Z so showcase boards lift into the upper viewport above the mobile menu card
         out.centerX = 0;
         out.centerY = 0;
-        out.centerZ = -0.6;
+        out.centerZ = THREE.MathUtils.lerp(7.2, 5.8, td);
         out.worldW = THREE.MathUtils.lerp(15.6, 14.4, td);
         out.worldD = THREE.MathUtils.lerp(22.6, 26.8, td);
         out.extraLift = 0.45;

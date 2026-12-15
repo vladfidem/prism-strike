@@ -229,4 +229,26 @@ describe('CameraRig turn focus, zoom, and viewport resilience', () => {
     expect(last.nx).toBeLessThanOrEqual(0.5);
     expect(Math.abs(last.ny)).toBeLessThan(0.05);
   });
+
+  it('lifts portrait lobby showcase boards into the upper viewport above the mobile menu card', () => {
+    const rig = new CameraRig(390, 844);
+    rig.setFocusMode('lobby');
+    rig.snapToDesired();
+
+    const cam = new THREE.PerspectiveCamera(36, 390 / 844, 0.5, 160);
+    cam.position.copy(rig.posCurrent);
+    cam.lookAt(rig.lookCurrent);
+    cam.updateMatrixWorld();
+    cam.updateProjectionMatrix();
+
+    // Top edge of the upper showcase board (self board at z = -6.8, half-depth ~5.5 -> z = -12.3)
+    const topEdge = new THREE.Vector3(0, 0, -12.3).project(cam);
+    const boardCenter = new THREE.Vector3(0, 0, -6.8).project(cam);
+
+    expect(rig.lookCurrent.z).toBeGreaterThan(3.0);
+    // Top edge stays cleanly below the top HUD bar (NDC +1 is top of screen) and well above the menu card
+    expect(topEdge.y).toBeLessThan(0.86);
+    expect(topEdge.y).toBeGreaterThan(0.55);
+    expect(boardCenter.y).toBeGreaterThan(0.35);
+  });
 });

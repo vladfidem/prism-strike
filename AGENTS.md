@@ -31,6 +31,7 @@ pnpm share      # Serve production build and open public ngrok HTTPS tunnel
 - **Branching Model (`develop` → `main`):**
   - `main` is the **production release branch** — every push to `main` automatically triggers GitHub Actions CI/CD (`.github/workflows/deploy.yml`) to deploy to Cloudflare Workers (`prism-strike`).
   - `develop` is the **integration branch** for day-to-day work. Always branch feature/fix/refactor work (`feat/...`, `fix/...`, `refactor/...`, `docs/...`, `ci/...`) off `develop` and merge back into `develop` first, never directly onto `main` unless explicitly requested.
+  - **New Task Branch Rule:** Before editing files for any new task, check the current branch; if you are on `main` or `develop`, create and switch to a new branch off `develop` (e.g., `git checkout -b fix/<slug> develop`) before making changes.
   - Only merge `develop` → `main` when cutting a verified release (with version bump in `package.json` and matching Git tag `vX.Y.Z`).
 - **Merging, Cleanup & Tagging:** After merging a feature/fix branch into `develop`, delete the merged branch (`git branch -d <branch>`). When releasing `develop` into `main`, create a Git tag matching the `package.json` version (e.g., `v1.12.4`) and push `main` + tags.
 - **Conventional Commits:** Every commit must follow `type(scope): concise description` (e.g., `feat(graphics): ...`, `fix(net): ...`, `refactor(app): ...`, `docs: ...`, `test: ...`, `ci: ...`).

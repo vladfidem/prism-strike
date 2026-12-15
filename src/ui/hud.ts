@@ -7,6 +7,7 @@ import type {
   QuickEmoteId,
   ResonatorType,
 } from '../game/engine.mjs';
+import type { ArenaThemeId, PlayerProfile } from '../game/progression';
 import { DICTIONARIES, type Locale } from '../i18n';
 import type { LanInviteInfo } from '../net/lan-client';
 import type { BoardSide, TargetTool } from '../scene/board-view';
@@ -23,6 +24,7 @@ import {
   renderLanWaitingBody,
   renderLobbyBody,
   renderPlacementScreen,
+  renderProfileModal,
   renderUtilities,
 } from './hud-templates';
 
@@ -84,6 +86,12 @@ export interface HudSnapshot {
   emotePopoverOpen: boolean;
   emoteCooldownActive: boolean;
   activeEmote: { side: 'self' | 'enemy'; text: string; key: number } | null;
+  profile: PlayerProfile;
+  profileOpen: boolean;
+  dailyDateKey: string;
+  isDailyMatch: boolean;
+  copiedResultCard: boolean;
+  newlyUnlockedThemes: ArenaThemeId[];
 }
 
 export interface HudActions {
@@ -104,8 +112,12 @@ export interface HudActions {
   onCancelLeave: () => void;
   onSetBotDifficulty: (difficulty: BotDifficulty) => void;
   onStartAi: () => void;
+  onStartDaily: () => void;
   onStartHotseat: () => void;
   onOpenLan: () => void;
+  onToggleProfile: () => void;
+  onSelectTheme: (themeId: ArenaThemeId) => void;
+  onShareResultCard: () => void;
   onToggleOverdrive: (enabled: boolean) => void;
   onToggleQuickBattle: (enabled: boolean) => void;
   onLanCreate: () => void;
@@ -220,7 +232,7 @@ export class HudView {
     ) {
       nextHtml = `
         <header class="top-bar top-bar--lobby">
-          ${renderUtilities(snap, t, { includeLeave: false, includeZoomInline: false, showDirectLang: true })}
+          ${renderUtilities(snap, t, { includeLeave: false, includeZoomInline: false, showDirectLang: true, showProfileBtn: snap.screen === 'lobby' })}
         </header>
         <main class="lobby-wrap hud-interactive">
           <h1 class="brand-title">PRISM STRIKE</h1>
@@ -230,6 +242,7 @@ export class HudView {
           ${snap.screen === 'lan-waiting' ? renderLanWaitingBody(snap, t) : ''}
         </main>
         <div></div>
+        ${renderProfileModal(snap, t)}
       `;
     } else if (snap.screen === 'placement') {
       nextHtml = renderPlacementScreen(snap, t);
@@ -281,10 +294,20 @@ export class HudView {
       this.actions.onCancelLeave();
       return;
     }
+    if (target instanceof HTMLElement && target.dataset.backdropProfile === '1') {
+      this.actions.onToggleProfile();
+      return;
+    }
     const btn = target.closest<HTMLElement>(
-      '[data-action], [data-blueprint], [data-tool], [data-emote], [data-set-locale], [data-set-quality], [data-set-camera-view], [data-set-bot-difficulty]',
+      '[data-action], [data-blueprint], [data-tool], [data-emote], [data-theme-id], [data-set-locale], [data-set-quality], [data-set-camera-view], [data-set-bot-difficulty]',
     );
     if (!btn) return;
+
+    const themeId = btn.dataset.themeId as ArenaThemeId | undefined;
+    if (themeId === 'cyber' || themeId === 'solar' || themeId === 'amethyst' || themeId === 'emerald') {
+      this.actions.onSelectTheme(themeId);
+      return;
+    }
 
     const emoteId = btn.dataset.emote as QuickEmoteId | undefined;
     if (emoteId === 'gg' || emoteId === 'nice' || emoteId === 'incoming' || emoteId === 'rematch') {
@@ -359,11 +382,20 @@ export class HudView {
         case 'start-ai':
           this.actions.onStartAi();
           break;
+        case 'start-daily':
+          this.actions.onStartDaily();
+          break;
         case 'start-hotseat':
           this.actions.onStartHotseat();
           break;
         case 'open-lan':
           this.actions.onOpenLan();
+          break;
+        case 'toggle-profile':
+          this.actions.onToggleProfile();
+          break;
+        case 'share-result':
+          this.actions.onShareResultCard();
           break;
         case 'lan-create':
           this.actions.onLanCreate();

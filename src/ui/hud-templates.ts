@@ -6,6 +6,13 @@ import {
   type FleetStatusEntry,
   type ResonatorType,
 } from '../game/engine.mjs';
+import {
+  ARENA_THEMES,
+  getDailyChallengeNumber,
+  getProfileAccuracy,
+  getRankTier,
+  isThemeUnlocked,
+} from '../game/progression';
 import type { Dictionary } from '../i18n';
 import { MAX_ZOOM, MIN_ZOOM } from '../scene/camera-rig';
 import type { QualityPreset } from '../scene/quality';
@@ -41,6 +48,10 @@ function cameraViewIconSvg(topdown: boolean): string {
 
 function emoteIconSvg(): string {
   return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
+}
+
+function trophyIconSvg(): string {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4a2 2 0 0 0 0 4h3"/><path d="M17 6h3a2 2 0 0 1 0 4h-3"/></svg>`;
 }
 
 export function formatTurnTimer(secondsLeft: number): string {
@@ -156,13 +167,35 @@ function renderSettingsPopover(snap: HudSnapshot, t: Dictionary): string {
 export function renderUtilities(
   snap: HudSnapshot,
   t: Dictionary,
-  options: { includeLeave: boolean; includeZoomInline: boolean; showDirectLang?: boolean; includeViewToggle?: boolean },
+  options: {
+    includeLeave: boolean;
+    includeZoomInline: boolean;
+    showDirectLang?: boolean;
+    includeViewToggle?: boolean;
+    showProfileBtn?: boolean;
+  },
 ): string {
   const isTopDown = snap.cameraViewMode === 'topdown';
+  const rankTier = getRankTier(snap.profile);
   return `
     <div class="utility-bar hud-interactive">
       ${options.includeZoomInline ? renderZoomControls(snap.zoom, t, 'zoom-bar--inline') : ''}
       <div class="utility-actions">
+        ${
+          options.showProfileBtn
+            ? `<button
+                type="button"
+                class="icon-btn profile-pill ${snap.profileOpen ? 'is-open' : ''}"
+                data-action="toggle-profile"
+                aria-expanded="${snap.profileOpen ? 'true' : 'false'}"
+                aria-label="${escapeHtml(t.profileButtonLabel)}"
+                title="${escapeHtml(t.profileTitle)}"
+              >
+                ${trophyIconSvg()}
+                <span>${escapeHtml(t.rankNames[rankTier])}</span>
+              </button>`
+            : ''
+        }
         ${
           options.includeViewToggle
             ? `<button
@@ -275,11 +308,72 @@ function renderShutterBars(): string {
   return `<div class="curtain-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>`;
 }
 
+export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
+  if (!snap.profileOpen) return '';
+  const rank = getRankTier(snap.profile);
+  const accuracy = getProfileAccuracy(snap.profile);
+  const themesHtml = ARENA_THEMES.map((theme) => {
+    const unlocked = isThemeUnlocked(snap.profile, theme.id);
+    const active = snap.profile.selectedTheme === theme.id;
+    return `
+      <button
+        type="button"
+        class="theme-card ${active ? 'is-active' : ''} ${unlocked ? '' : 'is-locked'}"
+        data-theme-id="${theme.id}"
+        ${unlocked ? '' : 'disabled'}
+      >
+        <span class="theme-swatches" aria-hidden="true">
+          <i style="background:${theme.swatchA}"></i>
+          <i style="background:${theme.swatchB}"></i>
+        </span>
+        <span class="theme-card__meta">
+          <strong>${escapeHtml(t.themeNames[theme.id])}</strong>
+          <small>${escapeHtml(t.themeUnlockHints[theme.id])}</small>
+        </span>
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <div class="modal-backdrop hud-interactive" data-backdrop-profile="1" role="dialog" aria-modal="true" aria-label="${escapeHtml(t.profileTitle)}">
+      <div class="modal-card modal-card--profile">
+        <div class="profile-head">
+          <h3>${escapeHtml(t.profileTitle)}</h3>
+          <span class="rank-badge">${escapeHtml(t.profileRankLabel)}: ${escapeHtml(t.rankNames[rank])}</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box"><strong>${snap.profile.wins}</strong><span>${escapeHtml(t.profileWins)}</span></div>
+          <div class="stat-box"><strong>${accuracy}%</strong><span>${escapeHtml(t.profileAccuracy)}</span></div>
+          <div class="stat-box"><strong>${snap.profile.bestCombo}×</strong><span>${escapeHtml(t.profileBestCombo)}</span></div>
+          <div class="stat-box"><strong>${snap.profile.dailyStreak}</strong><span>${escapeHtml(t.profileDailyStreak)}</span></div>
+        </div>
+        <div class="themes-section">
+          <div class="themes-section__title">${escapeHtml(t.themesSectionTitle)}</div>
+          <div class="themes-grid">${themesHtml}</div>
+        </div>
+        <div class="card-actions">
+          <button type="button" class="btn btn--primary" data-action="toggle-profile">${escapeHtml(t.profileClose)}</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
   const levels: BotDifficulty[] = ['cadet', 'operator', 'architect'];
+  const dailyNum = getDailyChallengeNumber(snap.dailyDateKey);
+  const dailyRec = snap.profile.dailyHistory[snap.dailyDateKey];
+  const dailyBadge = dailyRec?.won ? t.modeDailyDoneBadge(dailyRec.shots) : t.modeDailyTodayBadge;
   return `
     <p class="brand-tagline">${escapeHtml(t.tagline)}</p>
     <div class="mode-list">
+      <button type="button" class="mode-btn mode-btn--daily" data-action="start-daily">
+        <span class="mode-btn__head">
+          <span class="mode-btn__title">${escapeHtml(t.modeDaily(dailyNum))}</span>
+          <span class="daily-pill ${dailyRec?.won ? 'is-done' : ''}">${escapeHtml(dailyBadge)}</span>
+        </span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeDailyHint)}</span>
+      </button>
       <div class="bot-mode-group">
         <button type="button" class="mode-btn" data-action="start-ai">
           <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
@@ -572,11 +666,20 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
             ).join('')}
           </div>`
         : '';
+    const dailyNum = getDailyChallengeNumber(snap.dailyDateKey);
+    const unlockBannerHtml =
+      snap.newlyUnlockedThemes.length > 0
+        ? `<div class="unlock-banner">${escapeHtml(
+            t.themeUnlockedToast(snap.newlyUnlockedThemes.map((id) => t.themeNames[id]).join(', ')),
+          )}</div>`
+        : '';
     overlayHtml = `
       <div class="curtain-overlay curtain-overlay--endgame hud-interactive">
         <div class="curtain-card">
+          ${snap.isDailyMatch ? `<span class="daily-pill daily-pill--endgame">${escapeHtml(t.dailyBadge(dailyNum))}</span>` : ''}
           <h2>${escapeHtml(heading)}</h2>
           ${forfeitText ? `<p class="forfeit-note">${escapeHtml(forfeitText)}</p>` : ''}
+          ${unlockBannerHtml}
           <div class="stats-grid">
             <div class="stat-box"><strong>${stats.shots}</strong><span>${escapeHtml(t.statShots)}</span></div>
             <div class="stat-box"><strong>${accuracy}%</strong><span>${escapeHtml(t.statAccuracy)}</span></div>
@@ -586,6 +689,9 @@ export function renderBattleScreen(snap: HudSnapshot, t: Dictionary): string {
           ${endgameEmotesHtml}
           ${snap.waitingRematch ? `<p class="waiting-note">${escapeHtml(t.waitingRematch)}</p>` : ''}
           <div class="card-actions">
+            <button type="button" class="btn btn--gold" data-action="share-result">
+              ${escapeHtml(snap.copiedResultCard ? t.shareResultCopied : t.shareResultAction)}
+            </button>
             <button type="button" class="btn btn--primary" data-action="rematch" ${snap.waitingRematch ? 'disabled' : ''}>
               ${escapeHtml(t.rematchAction)}
             </button>

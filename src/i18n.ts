@@ -1,5 +1,6 @@
 import type { BotDifficulty } from './game/ai';
 import type { QuickEmoteId } from './game/engine.mjs';
+import type { ArenaThemeId, RankTierId } from './game/progression';
 
 export type Locale = 'uk' | 'en';
 
@@ -13,6 +14,30 @@ export interface Dictionary {
   modeHotseatHint: string;
   modeLan: string;
   modeLanHint: string;
+  modeDaily: (num: number) => string;
+  modeDailyHint: string;
+  modeDailyDoneBadge: (shots: number) => string;
+  modeDailyTodayBadge: string;
+  profileButtonLabel: string;
+  profileTitle: string;
+  profileClose: string;
+  profileRankLabel: string;
+  profileWins: string;
+  profileAccuracy: string;
+  profileBestCombo: string;
+  profileDailyStreak: string;
+  themesSectionTitle: string;
+  themeNames: Record<ArenaThemeId, string>;
+  themeUnlockHints: Record<ArenaThemeId, string>;
+  themeUnlockedToast: (themeName: string) => string;
+  rankNames: Record<RankTierId, string>;
+  shareResultAction: string;
+  shareResultCopied: string;
+  shareCardWin: string;
+  shareCardLoss: string;
+  shareCardShotsUnit: string;
+  shareCardComboUnit: string;
+  dailyBadge: (num: number) => string;
   botDifficultyLabel: string;
   botDifficultyName: Record<BotDifficulty, string>;
   botDifficultyBlurb: Record<BotDifficulty, string>;
@@ -158,6 +183,45 @@ const UK: Dictionary = {
   modeHotseatHint: 'Класична дуель для двох на одному пристрої із завісами приватності.',
   modeLan: 'Онлайн-арена',
   modeLanHint: 'Швидкий пошук суперника або приватна кімната за кодом і QR.',
+  modeDaily: (num) => `Щоденна Призма #${num}`,
+  modeDailyHint: 'Однакова матриця для всіх гравців сьогодні. Знищ її за мінімум пострілів.',
+  modeDailyDoneBadge: (shots) => `✓ ${shots} пострілів`,
+  modeDailyTodayBadge: 'Сьогодні',
+  profileButtonLabel: 'Профіль',
+  profileTitle: 'Профіль і теми арени',
+  profileClose: 'Закрити',
+  profileRankLabel: 'Ранг',
+  profileWins: 'Перемог',
+  profileAccuracy: 'Влучність',
+  profileBestCombo: 'Макс. серія',
+  profileDailyStreak: 'Daily-серія',
+  themesSectionTitle: 'Колірні теми арени',
+  themeNames: {
+    cyber: 'Кібер-ціан',
+    solar: 'Сонячний спалах',
+    amethyst: 'Аметист порожнечі',
+    emerald: 'Смарагдова матриця',
+  },
+  themeUnlockHints: {
+    cyber: 'Доступно одразу',
+    solar: 'Відкриється за 3 перемоги',
+    amethyst: 'Переможи Архітектора або Daily',
+    emerald: 'Зроби серію 4× влучань',
+  },
+  themeUnlockedToast: (themeName) => `Відкрито тему арени: ${themeName}!`,
+  rankNames: {
+    cadet: 'Кадет',
+    operator: 'Оператор',
+    prism_master: 'Призм-майстер',
+    architect: 'Архітектор',
+  },
+  shareResultAction: 'Поділитися результатом',
+  shareResultCopied: 'Картку скопійовано',
+  shareCardWin: 'ПЕРЕМОГА',
+  shareCardLoss: 'ПОРАЗКА',
+  shareCardShotsUnit: 'пострілів',
+  shareCardComboUnit: 'серія',
+  dailyBadge: (num) => `DAILY #${num}`,
   botDifficultyLabel: 'Рівень бота',
   botDifficultyName: {
     cadet: 'Кадет',
@@ -325,6 +389,45 @@ const EN: Dictionary = {
   modeHotseatHint: 'Two players on one device with privacy transitions.',
   modeLan: 'Online Arena',
   modeLanHint: 'Quick online matchmaking or a private room with code and QR.',
+  modeDaily: (num) => `Daily Prism #${num}`,
+  modeDailyHint: 'Same seeded enemy matrix for everyone today. Shatter it in as few shots as possible.',
+  modeDailyDoneBadge: (shots) => `✓ ${shots} shots`,
+  modeDailyTodayBadge: 'Today',
+  profileButtonLabel: 'Profile',
+  profileTitle: 'Profile & Arena Themes',
+  profileClose: 'Close',
+  profileRankLabel: 'Rank',
+  profileWins: 'Wins',
+  profileAccuracy: 'Accuracy',
+  profileBestCombo: 'Best chain',
+  profileDailyStreak: 'Daily streak',
+  themesSectionTitle: 'Arena themes',
+  themeNames: {
+    cyber: 'Cyber Cyan',
+    solar: 'Solar Flare',
+    amethyst: 'Void Amethyst',
+    emerald: 'Emerald Matrix',
+  },
+  themeUnlockHints: {
+    cyber: 'Unlocked by default',
+    solar: 'Unlock with 3 wins',
+    amethyst: 'Beat Architect or a Daily',
+    emerald: 'Reach a 4× hit chain',
+  },
+  themeUnlockedToast: (themeName) => `Unlocked arena theme: ${themeName}!`,
+  rankNames: {
+    cadet: 'Cadet',
+    operator: 'Operator',
+    prism_master: 'Prism Master',
+    architect: 'Architect',
+  },
+  shareResultAction: 'Share result',
+  shareResultCopied: 'Result card copied',
+  shareCardWin: 'VICTORY',
+  shareCardLoss: 'DEFEAT',
+  shareCardShotsUnit: 'shots',
+  shareCardComboUnit: 'chain',
+  dailyBadge: (num) => `DAILY #${num}`,
   botDifficultyLabel: 'Bot level',
   botDifficultyName: {
     cadet: 'Cadet',

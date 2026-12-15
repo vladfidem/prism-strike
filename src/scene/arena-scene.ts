@@ -10,6 +10,7 @@ import {
   type ResonatorType,
   type ShotMark,
 } from '../game/engine.mjs';
+import type { ArenaThemeSpec } from '../game/progression';
 import { BoardView, type BoardSide, type TargetTool } from './board-view';
 import {
   CameraRig,
@@ -510,6 +511,12 @@ export class ArenaScene {
     this.enemyBoard.setCloaked(false);
     this.enemyBoard.setActiveEmphasis(true);
     this.vfx.clearPopups();
+  }
+
+  setTheme(theme: ArenaThemeSpec): void {
+    this.environment.setThemeColors(theme.primaryHex, theme.secondaryHex, theme.bgHex);
+    this.selfBoard.setAccentColor(theme.primaryHex);
+    this.enemyBoard.setAccentColor(theme.secondaryHex);
   }
 
   syncPlacementBoard(resonators: PlacedResonator[], instant = false, draggingId: string | null = null): void {

@@ -17,8 +17,10 @@ import {
   formatMatchmakingElapsed,
   formatTurnTimer,
   formatZoomLabel,
+  renderAiSetupBody,
   renderBattleScreen,
   renderHandoffScreen,
+  renderHotseatSetupBody,
   renderLanMatchmakingBody,
   renderLanSetupBody,
   renderLanWaitingBody,
@@ -30,6 +32,8 @@ import {
 
 export type ScreenKind =
   | 'lobby'
+  | 'ai-setup'
+  | 'hotseat-setup'
   | 'lan-setup'
   | 'lan-matchmaking'
   | 'lan-waiting'
@@ -111,8 +115,10 @@ export interface HudActions {
   onConfirmLeave: () => void;
   onCancelLeave: () => void;
   onSetBotDifficulty: (difficulty: BotDifficulty) => void;
+  onOpenAi: () => void;
   onStartAi: () => void;
   onStartDaily: () => void;
+  onOpenHotseat: () => void;
   onStartHotseat: () => void;
   onOpenLan: () => void;
   onToggleProfile: () => void;
@@ -226,6 +232,8 @@ export class HudView {
     let nextHtml: string;
     if (
       snap.screen === 'lobby' ||
+      snap.screen === 'ai-setup' ||
+      snap.screen === 'hotseat-setup' ||
       snap.screen === 'lan-setup' ||
       snap.screen === 'lan-matchmaking' ||
       snap.screen === 'lan-waiting'
@@ -237,6 +245,8 @@ export class HudView {
         <main class="lobby-wrap hud-interactive">
           <h1 class="brand-title">PRISM STRIKE</h1>
           ${snap.screen === 'lobby' ? renderLobbyBody(snap, t) : ''}
+          ${snap.screen === 'ai-setup' ? renderAiSetupBody(snap, t) : ''}
+          ${snap.screen === 'hotseat-setup' ? renderHotseatSetupBody(snap, t) : ''}
           ${snap.screen === 'lan-setup' ? renderLanSetupBody(snap, t) : ''}
           ${snap.screen === 'lan-matchmaking' ? renderLanMatchmakingBody(snap, t) : ''}
           ${snap.screen === 'lan-waiting' ? renderLanWaitingBody(snap, t) : ''}
@@ -379,11 +389,17 @@ export class HudView {
         case 'cancel-leave':
           this.actions.onCancelLeave();
           break;
+        case 'open-ai':
+          this.actions.onOpenAi();
+          break;
         case 'start-ai':
           this.actions.onStartAi();
           break;
         case 'start-daily':
           this.actions.onStartDaily();
+          break;
+        case 'open-hotseat':
+          this.actions.onOpenHotseat();
           break;
         case 'start-hotseat':
           this.actions.onStartHotseat();

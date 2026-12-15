@@ -16,6 +16,7 @@ export interface ArenaThemeSpec {
   readonly primaryHex: number;
   readonly secondaryHex: number;
   readonly bgHex: number;
+  readonly chromeColor: string;
   readonly swatchA: string;
   readonly swatchB: string;
 }
@@ -26,6 +27,7 @@ export const ARENA_THEMES: readonly ArenaThemeSpec[] = Object.freeze([
     primaryHex: 0x12f2ff,
     secondaryHex: 0xff2bd6,
     bgHex: 0x05030c,
+    chromeColor: '#030107',
     swatchA: '#2ef2ff',
     swatchB: '#ff2e97',
   }),
@@ -34,6 +36,7 @@ export const ARENA_THEMES: readonly ArenaThemeSpec[] = Object.freeze([
     primaryHex: 0xffae2b,
     secondaryHex: 0xff3b5c,
     bgHex: 0x0a0408,
+    chromeColor: '#050204',
     swatchA: '#ffae2b',
     swatchB: '#ff3b5c',
   }),
@@ -42,6 +45,7 @@ export const ARENA_THEMES: readonly ArenaThemeSpec[] = Object.freeze([
     primaryHex: 0xb666ff,
     secondaryHex: 0xff3ba7,
     bgHex: 0x070312,
+    chromeColor: '#040108',
     swatchA: '#b666ff',
     swatchB: '#ff3ba7',
   }),
@@ -50,6 +54,7 @@ export const ARENA_THEMES: readonly ArenaThemeSpec[] = Object.freeze([
     primaryHex: 0x22ff99,
     secondaryHex: 0xff6b35,
     bgHex: 0x030b0a,
+    chromeColor: '#010504',
     swatchA: '#22ff99',
     swatchB: '#ff6b35',
   }),

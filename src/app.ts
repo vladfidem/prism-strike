@@ -240,8 +240,20 @@ export class PrismStrikeApp {
         saveBotDifficulty(difficulty);
         this.renderHud();
       },
+      onOpenAi: () => {
+        this.sound.unlock();
+        this.profileOpen = false;
+        this.screen = 'ai-setup';
+        this.renderHud();
+      },
       onStartAi: () => this.startLocalMatch('ai'),
       onStartDaily: () => this.startDailyMatch(),
+      onOpenHotseat: () => {
+        this.sound.unlock();
+        this.profileOpen = false;
+        this.screen = 'hotseat-setup';
+        this.renderHud();
+      },
       onStartHotseat: () => this.startLocalMatch('hotseat'),
       onOpenLan: () => this.openLanSetup(),
       onToggleProfile: () => {
@@ -488,6 +500,10 @@ export class PrismStrikeApp {
       delete document.documentElement.dataset.theme;
     } else {
       document.documentElement.dataset.theme = themeId;
+    }
+    const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.content = spec.chromeColor;
     }
     this.arena.setTheme(spec);
   }

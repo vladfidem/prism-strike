@@ -360,7 +360,6 @@ export function renderProfileModal(snap: HudSnapshot, t: Dictionary): string {
 }
 
 export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
-  const levels: BotDifficulty[] = ['cadet', 'operator', 'architect'];
   const dailyNum = getDailyChallengeNumber(snap.dailyDateKey);
   const dailyRec = snap.profile.dailyHistory[snap.dailyDateKey];
   const dailyBadge = dailyRec?.won ? t.modeDailyDoneBadge(dailyRec.shots) : t.modeDailyTodayBadge;
@@ -374,38 +373,64 @@ export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
         </span>
         <span class="mode-btn__hint">${escapeHtml(t.modeDailyHint)}</span>
       </button>
-      <div class="bot-mode-group">
-        <button type="button" class="mode-btn" data-action="start-ai">
-          <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
-          <span class="mode-btn__hint">${escapeHtml(t.botDifficultyBlurb[snap.botDifficulty])}</span>
-        </button>
-        <div class="bot-level-bar" role="radiogroup" aria-label="${escapeHtml(t.botDifficultyLabel)}">
-          ${levels
-            .map(
-              (lvl) => `
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked="${snap.botDifficulty === lvl ? 'true' : 'false'}"
-                  class="bot-level-btn ${snap.botDifficulty === lvl ? 'is-active' : ''}"
-                  data-set-bot-difficulty="${lvl}"
-                >
-                  ${escapeHtml(t.botDifficultyName[lvl])}
-                </button>
-              `,
-            )
-            .join('')}
-        </div>
-      </div>
-      <button type="button" class="mode-btn mode-btn--hotseat" data-action="start-hotseat">
-        <span class="mode-btn__title">${escapeHtml(t.modeHotseat)}</span>
-        <span class="mode-btn__hint">${escapeHtml(t.modeHotseatHint)}</span>
-      </button>
       <button type="button" class="mode-btn mode-btn--lan" data-action="open-lan">
         <span class="mode-btn__title">${escapeHtml(t.modeLan)}</span>
         <span class="mode-btn__hint">${escapeHtml(t.modeLanHint)}</span>
       </button>
+      <button type="button" class="mode-btn" data-action="open-ai">
+        <span class="mode-btn__title">${escapeHtml(t.modeAi)}</span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeAiHint)}</span>
+      </button>
+      <button type="button" class="mode-btn mode-btn--hotseat" data-action="open-hotseat">
+        <span class="mode-btn__title">${escapeHtml(t.modeHotseat)}</span>
+        <span class="mode-btn__hint">${escapeHtml(t.modeHotseatHint)}</span>
+      </button>
     </div>
+  `;
+}
+
+export function renderAiSetupBody(snap: HudSnapshot, t: Dictionary): string {
+  const levels: BotDifficulty[] = ['cadet', 'operator', 'architect'];
+  return `
+    <p class="brand-tagline">${escapeHtml(t.aiSetupHint)}</p>
+    <div class="submenu-section">
+      <div class="submenu-label">${escapeHtml(t.botDifficultyLabel)}</div>
+      <div class="bot-level-stack" role="radiogroup" aria-label="${escapeHtml(t.botDifficultyLabel)}">
+        ${levels
+          .map(
+            (lvl) => `
+              <button
+                type="button"
+                role="radio"
+                aria-checked="${snap.botDifficulty === lvl ? 'true' : 'false'}"
+                class="bot-level-card ${snap.botDifficulty === lvl ? 'is-active' : ''}"
+                data-set-bot-difficulty="${lvl}"
+              >
+                <strong>${escapeHtml(t.botDifficultyName[lvl])}</strong>
+                <small>${escapeHtml(t.botDifficultyBlurb[lvl])}</small>
+              </button>
+            `,
+          )
+          .join('')}
+      </div>
+    </div>
+    <label class="toggle-row">
+      <input type="checkbox" data-toggle="overdrive" ${snap.overdriveEnabled ? 'checked' : ''} />
+      <span>
+        <span class="toggle-row__label">${escapeHtml(t.overdriveLabel)}</span>
+        <span class="toggle-row__hint">${escapeHtml(t.overdriveHint)}</span>
+      </span>
+    </label>
+    <button type="button" class="btn btn--primary" data-action="start-ai">
+      ${escapeHtml(t.startBattleAction)}
+    </button>
+    <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>
+  `;
+}
+
+export function renderHotseatSetupBody(snap: HudSnapshot, t: Dictionary): string {
+  return `
+    <p class="brand-tagline">${escapeHtml(t.hotseatSetupHint)}</p>
     <div class="lobby-toggles">
       <label class="toggle-row">
         <input type="checkbox" data-toggle="overdrive" ${snap.overdriveEnabled ? 'checked' : ''} />
@@ -422,6 +447,10 @@ export function renderLobbyBody(snap: HudSnapshot, t: Dictionary): string {
         </span>
       </label>
     </div>
+    <button type="button" class="btn btn--primary" data-action="start-hotseat">
+      ${escapeHtml(t.startDuelAction)}
+    </button>
+    <button type="button" class="btn" data-action="leave">${escapeHtml(t.backAction)}</button>
   `;
 }
 

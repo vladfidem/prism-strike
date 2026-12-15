@@ -1,5 +1,14 @@
-const CACHE_NAME = 'prism-strike-shell-v1';
-const APP_SHELL = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
+const CACHE_NAME = 'prism-strike-shell-v2';
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/favicon.svg',
+  '/favicon-32.png',
+  '/icon-180.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/manifest.webmanifest',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

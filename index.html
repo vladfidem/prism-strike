@@ -6,12 +6,14 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#060914" />
+    <meta name="theme-color" content="#030107" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="PRISM STRIKE" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png" />
     <meta
       name="description"
       content="PRISM STRIKE — кінетична неонова 2.5D тактична дуель у браузері. Розгорни кристалічні резонатори щита й знищ ворожу матрицю онлайн або проти тактичного ШІ."
@@ -29,8 +31,73 @@
       name="twitter:description"
       content="Deploy crystalline shield resonators and shatter the opposing matrix in real-time online duels or vs tactical AI."
     />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>PRISM STRIKE</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #030107;
+        color: #e9f4ff;
+        overflow: hidden;
+      }
+      .prism-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: radial-gradient(circle at 50% 42%, #0e1430 0%, #05030c 52%, #030107 100%);
+        transition: opacity 320ms ease, transform 320ms ease;
+        will-change: opacity, transform;
+      }
+      .prism-splash.is-hidden {
+        opacity: 0;
+        transform: scale(1.03);
+        pointer-events: none;
+      }
+      .prism-splash__logo {
+        width: 82px;
+        height: 82px;
+        filter: drop-shadow(0 0 18px rgba(46, 242, 255, 0.55));
+        animation: splashFloat 1.8s ease-in-out infinite;
+      }
+      .prism-splash__title {
+        font-family: 'Exo 2', system-ui, -apple-system, sans-serif;
+        font-size: 28px;
+        font-weight: 900;
+        font-style: italic;
+        letter-spacing: 0.08em;
+        color: #ffffff;
+        text-shadow: 2px 2px 0 rgba(255, 45, 141, 0.85), -2px -1px 0 rgba(46, 242, 255, 0.8);
+      }
+      .prism-splash__bar {
+        width: 148px;
+        height: 3px;
+        background: rgba(126, 178, 224, 0.18);
+        overflow: hidden;
+        position: relative;
+      }
+      .prism-splash__bar::after {
+        content: '';
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 55%;
+        background: linear-gradient(90deg, #2ef2ff, #b666ff, #ff2d8d);
+        animation: splashScan 1.1s ease-in-out infinite;
+      }
+      @keyframes splashFloat {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-4px); }
+      }
+      @keyframes splashScan {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(220%); }
+      }
+    </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -39,6 +106,24 @@
     />
   </head>
   <body>
+    <div id="splash" class="prism-splash" role="status" aria-label="Завантаження PRISM STRIKE">
+      <svg class="prism-splash__logo" viewBox="0 0 64 64" aria-hidden="true">
+        <defs>
+          <linearGradient id="sp" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#22f6ff" />
+            <stop offset="52%" stop-color="#8b5cff" />
+            <stop offset="100%" stop-color="#ff2e97" />
+          </linearGradient>
+        </defs>
+        <line x1="32" y1="6" x2="32" y2="58" stroke="url(#sp)" stroke-width="1.2" opacity="0.45" />
+        <line x1="12" y1="32" x2="52" y2="32" stroke="url(#sp)" stroke-width="1.2" opacity="0.45" />
+        <polygon points="32,6 52,32 32,58 12,32" fill="url(#sp)" fill-opacity="0.14" stroke="url(#sp)" stroke-width="3.6" stroke-linejoin="round" />
+        <polygon points="32,17 43,32 32,47 21,32" fill="url(#sp)" fill-opacity="0.24" stroke="url(#sp)" stroke-width="1.6" stroke-linejoin="round" />
+        <circle cx="32" cy="32" r="4.6" fill="#d8feff" />
+      </svg>
+      <div class="prism-splash__title">PRISM STRIKE</div>
+      <div class="prism-splash__bar" aria-hidden="true"></div>
+    </div>
     <div id="app">
       <div id="stage" class="stage" aria-label="Ігрова арена PRISM STRIKE"></div>
       <div id="popups" class="popups-layer" aria-hidden="true"></div>

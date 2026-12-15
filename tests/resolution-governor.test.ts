@@ -14,17 +14,17 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
     return changes;
   }
 
-  it('ignores load during the initial 2s warmup period and steps down after 1.5s of sustained overload', () => {
+  it('ignores load during the initial 750ms warmup and steps down after 1s of sustained overload', () => {
     const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
     expect(gov.getCurrentDpr()).toBe(2.5);
 
-    // 1.9s of heavy 26ms frames during warmup -> must NOT step down yet
-    const duringWarmup = runFrames(gov, 70, 26, FRAME_60); // 1.82s
+    // Warmup plus just under one second of overload.
+    const duringWarmup = runFrames(gov, 67, 26, FRAME_60); // 1.742s
     expect(duringWarmup).toEqual([]);
     expect(gov.getCurrentDpr()).toBe(2.5);
 
-    // Finish warmup + sustain 1.5s+ of overload (>1.2× 16.67ms = 20ms)
-    const afterWarmup = runFrames(gov, 90, 26, FRAME_60); // 2.34s
+    // The next frame finishes the downshift window.
+    const afterWarmup = runFrames(gov, 1, 26, FRAME_60);
     expect(afterWarmup).toEqual([2.25]);
     expect(gov.getCurrentDpr()).toBe(2.25);
   });
@@ -32,7 +32,7 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
   it('ignores isolated spikes >100ms and hidden-tab frames without lowering resolution', () => {
     const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
 
-    // Pass 2s warmup smoothly
+    // Pass warmup smoothly
     runFrames(gov, 130, FRAME_60, FRAME_60);
     expect(gov.getCurrentDpr()).toBe(2.5);
 
@@ -48,10 +48,16 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
     expect(gov.getCurrentDpr()).toBe(2.5);
   });
 
+  it('responds to sustained frames over 100ms even during warmup', () => {
+    const gov = new ResolutionGovernor({ floor: 1, ceiling: 2, start: 1.5, enabled: true });
+    expect(runFrames(gov, 22, 130, FRAME_60)).toEqual([1.25]);
+    expect(runFrames(gov, 22, 130, FRAME_60)).toEqual([1]);
+  });
+
   it('steps up after 6s of smooth headroom on both 60Hz VSync and 120Hz ProMotion displays', () => {
     // 60Hz VSync-locked iPhone 12 (rAF delivers ~16.67ms when GPU has headroom)
     const gov60 = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
-    runFrames(gov60, 125, FRAME_60, FRAME_60); // ~2.08s warmup
+    runFrames(gov60, 48, FRAME_60, FRAME_60); // 0.8s warmup
     expect(gov60.getCurrentDpr()).toBe(2.5);
 
     const up60 = runFrames(gov60, 380, FRAME_60, FRAME_60); // ~6.33s smooth
@@ -60,7 +66,7 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
 
     // 120Hz ProMotion iPhone 17 (rAF delivers ~8.33ms)
     const gov120 = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
-    runFrames(gov120, 250, FRAME_120, FRAME_120); // ~2.08s warmup
+    runFrames(gov120, 96, FRAME_120, FRAME_120); // 0.8s warmup
     const up120 = runFrames(gov120, 750, FRAME_120, FRAME_120); // ~6.25s smooth
     expect(up120).toEqual([2.75]);
   });
@@ -68,12 +74,12 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
   it('locks the ceiling to prevent sawtooth oscillation when a step-up quickly triggers a step-down', () => {
     const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
 
-    // Warmup (2s) + smooth headroom (6.2s) -> steps up 2.5 -> 2.75
+    // Warmup + smooth headroom (6.2s) -> steps up 2.5 -> 2.75
     runFrames(gov, 125, FRAME_60, FRAME_60);
     expect(runFrames(gov, 380, FRAME_60, FRAME_60)).toEqual([2.75]);
 
-    // Immediately overloaded at 2.75 (2s warmup + 1.6s slow = 3.6s <= 5s) -> steps back down to 2.5 and LOCKS
-    const down = runFrames(gov, 160, 26, FRAME_60); // 4.16s
+    // Immediately overloaded at 2.75 (within the 5s lock window) -> steps back down to 2.5 and LOCKS
+    const down = runFrames(gov, 84, 26, FRAME_60); // 2.18s
     expect(down).toEqual([2.5]);
     expect(gov.isLocked()).toBe(true);
     expect(gov.getEffectiveCeiling()).toBe(2.5);
@@ -97,7 +103,7 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
     const gov2 = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
     runFrames(gov2, 130, FRAME_60, FRAME_60); // out of warmup
     gov2.notifyResize();
-    expect(runFrames(gov2, 65, 26, FRAME_60)).toEqual([]); // 1.69s still in warmup
+    expect(runFrames(gov2, 65, 26, FRAME_60)).toEqual([]); // 1.69s, below the combined warmup and overload window
 
     // Disabled (fixed preset) never changes DPR
     const fixed = new ResolutionGovernor({ floor: 3.0, ceiling: 3.0, start: 3.0, enabled: false });
@@ -109,17 +115,17 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
     const gov = new ResolutionGovernor({ floor: 1.5, ceiling: 3.0, start: 2.5, enabled: true });
     const FRAME_30 = 1000 / 30; // 33.33ms
 
-    // Warmup (2s) + 1.5s steady 30Hz -> probe step 1: 2.5 -> 2.25
-    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.25]);
-    // Warmup (2s) + 1.5s still rock-steady 30Hz -> probe step 2: 2.25 -> 2.0
-    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.0]);
-    // Warmup (2s) + 1.5s STILL rock-steady 30Hz despite -36% pixels -> detects external 30Hz cap & restores 2.5!
-    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.5]);
+    // Warmup + 1s steady 30Hz -> probe step 1: 2.5 -> 2.25
+    expect(runFrames(gov, 56, FRAME_30, FRAME_60)).toEqual([2.25]);
+    // Warmup + 1s still rock-steady 30Hz -> probe step 2: 2.25 -> 2.0
+    expect(runFrames(gov, 56, FRAME_30, FRAME_60)).toEqual([2.0]);
+    // Warmup + 1s STILL rock-steady 30Hz despite -36% pixels -> detects external 30Hz cap & restores 2.5!
+    expect(runFrames(gov, 56, FRAME_30, FRAME_60)).toEqual([2.5]);
     expect(gov.isExternalCap30Hz()).toBe(true);
     expect(gov.getStatusLabel()).toBe('CAP30:2.50');
 
     // Stays crisp (and can even step up toward ceiling) while rock-steady at 30Hz
-    const upInLpm = runFrames(gov, 270, FRAME_30, FRAME_60); // 2s warmup + 7s smooth 30Hz
+    const upInLpm = runFrames(gov, 270, FRAME_30, FRAME_60); // warmup + smooth 30Hz
     expect(upInLpm).toEqual([2.75]);
     expect(gov.getCurrentDpr()).toBe(2.75);
 
@@ -134,8 +140,8 @@ describe('ResolutionGovernor adaptive DPR scaling', () => {
     const FRAME_30 = 1000 / 30;
 
     // GPU overloaded at 2.5 and 2.25 (VSync quantized to 33.33ms) -> steps down to 2.0
-    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.25]);
-    expect(runFrames(gov, 115, FRAME_30, FRAME_60)).toEqual([2.0]);
+    expect(runFrames(gov, 56, FRAME_30, FRAME_60)).toEqual([2.25]);
+    expect(runFrames(gov, 56, FRAME_30, FRAME_60)).toEqual([2.0]);
 
     // At 2.0 GPU finishes within 16.67ms -> rAF returns to 60fps; must NOT trigger CAP30!
     runFrames(gov, 200, FRAME_60, FRAME_60);

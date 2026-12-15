@@ -49,10 +49,10 @@ describe('quality profile detection and adaptive pixel budgets', () => {
     expect(detectMobileOrSafari(DESKTOP_RETINA_ENV)).toEqual({ isIos: false, isSafari: false, isMobile: false });
   });
 
-  it('gives iPhone DPR 3 full adaptive range [1.5 .. 3.0] starting at 2.5 in Auto, fixed 3.0 in High, and 2.0 in Medium', () => {
+  it('starts Auto at 2x on iPhone and retains full Retina headroom and fixed presets', () => {
     const auto = resolveQualityProfile('auto', IPHONE_ENV);
     expect(auto.adaptive).toBe(true);
-    expect(auto.dprStart).toBe(2.5);
+    expect(auto.dprStart).toBe(2);
     expect(auto.dprCeiling).toBe(3);
     expect(auto.dprFloor).toBe(1.5);
     expect(auto.msaaSamples).toBe(2);
@@ -84,16 +84,20 @@ describe('quality profile detection and adaptive pixel budgets', () => {
     expect(ipadHigh.dprStart).toBeLessThanOrEqual(ipadHigh.dprCeiling);
   });
 
-  it('keeps desktop presets crisp with 4x MSAA on Auto/High and 4 flash lights', () => {
+  it('starts desktop Auto at 1.5x with 2x MSAA while keeping High at fixed 2x with 4x MSAA', () => {
     const auto = resolveQualityProfile('auto', DESKTOP_RETINA_ENV);
     expect(auto.adaptive).toBe(true);
-    expect(auto.dprStart).toBe(2);
+    expect(auto.dprStart).toBe(1.5);
     expect(auto.dprCeiling).toBe(2);
     expect(auto.dprFloor).toBe(1);
-    expect(auto.msaaSamples).toBe(4);
+    expect(auto.msaaSamples).toBe(2);
     expect(auto.maxFlashLights).toBe(4);
     expect(auto.staticGrain).toBe(false);
-    expect(auto.targetFpsCap).toBe(240);
+    expect(auto.targetFpsCap).toBe(60);
+    expect(auto.bloomEnabled).toBe(true);
+
+    const high = resolveQualityProfile('high', DESKTOP_RETINA_ENV);
+    expect(high).toMatchObject({ adaptive: false, dprStart: 2, dprFloor: 2, msaaSamples: 4 });
 
     const med = resolveQualityProfile('medium', DESKTOP_RETINA_ENV);
     expect(med.adaptive).toBe(false);

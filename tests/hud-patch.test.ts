@@ -15,6 +15,7 @@ function createFakeRoot() {
   const zoomInBtns: FakeButton[] = [{ textContent: '+', disabled: false }];
 
   const root = {
+    dataset: {},
     get innerHTML() {
       return currentHtml;
     },
@@ -120,6 +121,18 @@ const noopActions = new Proxy(
 ) as unknown as HudActions;
 
 describe('HudView incremental zoom patch and innerHTML deduplication', () => {
+  it('updates the HUD quality even when the menu is closed and markup is unchanged', () => {
+    const fake = createFakeRoot();
+    const hud = new HudView(fake.root, noopActions);
+    const snap = makeBattleSnapshot();
+    hud.render(snap);
+    expect(fake.root.dataset.quality).toBe('auto');
+    hud.render({ ...snap, qualityPreset: 'high' });
+    expect(fake.root.dataset.quality).toBe('high');
+    expect(fake.getWrites()).toBe(1);
+    hud.dispose();
+  });
+
   beforeEach(() => {
     vi.stubGlobal('window', {
       addEventListener: vi.fn(),

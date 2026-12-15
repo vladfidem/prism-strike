@@ -61,8 +61,8 @@ export class ResolutionGovernor {
 
   constructor(config: ResolutionGovernorConfig) {
     this.step = Math.max(0.05, config.step ?? 0.25);
-    this.warmupSec = Math.max(0, config.warmupSec ?? 2.0);
-    this.downWindowSec = Math.max(0.2, config.downWindowSec ?? 1.5);
+    this.warmupSec = Math.max(0, config.warmupSec ?? 0.75);
+    this.downWindowSec = Math.max(0.2, config.downWindowSec ?? 1);
     this.upWindowSec = Math.max(1.0, config.upWindowSec ?? 6.0);
     this.sawtoothLockSec = Math.max(1.0, config.sawtoothLockSec ?? 5.0);
     this.spikeThresholdMs = Math.max(30, config.spikeThresholdMs ?? 100);
@@ -144,10 +144,12 @@ export class ResolutionGovernor {
       return null;
     }
     if (!Number.isFinite(dtMs) || dtMs <= 0) return null;
-    // Ignore isolated hitches/GC pauses >100ms — those are not steady GPU overload
+    // Ignore a lone hitch, but keep adapting if the GPU cannot sustain even 10 fps.
     if (dtMs > this.spikeThresholdMs) {
-      this.prevDtMs = null;
-      return null;
+      const repeated = this.prevDtMs !== null && this.prevDtMs >= this.spikeThresholdMs;
+      this.prevDtMs = dtMs;
+      if (!repeated) return null;
+      dtMs = this.spikeThresholdMs;
     }
 
     // If OS 30Hz cap (e.g. Low Power Mode) was turned off, fast frames restore 60Hz+ targeting
